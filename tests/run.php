@@ -1960,6 +1960,9 @@ check('install.json version matches the newest release note in README', function
         'install.json says ' . $manifest['version'] . ' but the newest "New in" note in README is ' . $newest);
 });
 
+// 1.4.0: TackQuote General forms (the "TackQuote form" module).
+require __DIR__ . '/general-forms-test.php';
+
 // ------------------------------------------------------------------------ result
 
 echo "\n";

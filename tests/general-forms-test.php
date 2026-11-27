@@ -1,0 +1,267 @@
+<?php
+/**
+ * TackQuote General forms (1.4.0): link rules, the frame, the admin list and the module
+ * instance save, the storefront render. Required from tests/run.php (uses its check()).
+ *
+ * Mutations (applied, red, restored):
+ *   O1  isAllowedHost() returns true           -> accept/refuse table
+ *   O2  `e.source!==f.contentWindow` removed    -> listener checks
+ *   O3  save() stores the POSTED embed link     -> "a save stores the link the list gave"
+ *   O4  catalog index() skips validateEmbedUrl  -> "a tampered saved link renders nothing"
+ */
+
+declare(strict_types=1);
+
+require_once $root . '/system/library/general_forms.php';
+require_once $root . '/admin/controller/module/tackquote_form.php';
+require_once $root . '/catalog/controller/module/tackquote_form.php';
+
+use Opencart\Admin\Controller\Extension\Tack\Module\TackquoteForm as AdminTackquoteForm;
+use Opencart\Catalog\Controller\Extension\Tack\Module\TackquoteForm as CatalogTackquoteForm;
+use Opencart\System\Library\Extension\Tack\ApiClient as GfApiClient;
+use Opencart\System\Library\Extension\Tack\GeneralForms;
+
+$gfApi = 'https://api.tackquote.com/v1';
+$gfOk = 'https://tackquote.com/f/acme/contact-us?embed=1';
+
+$gfCases = [
+    [$gfOk, $gfApi, $gfOk],
+    ['https://TackQuote.com/f/acme/contact-us?embed=1', $gfApi, $gfOk],
+    ['https://tackquote.com/f/Old_Slug-2/form1?embed=1', $gfApi, 'https://tackquote.com/f/Old_Slug-2/form1?embed=1'],
+    ['http://tackquote.com/f/acme/contact-us?embed=1', $gfApi, ''],
+    ['https://evil.example/f/acme/contact-us?embed=1', $gfApi, ''],
+    ['https://tackquote.com.evil.example/f/acme/contact-us?embed=1', $gfApi, ''],
+    ['https://app.tackquote.com/f/acme/contact-us?embed=1', $gfApi, ''],
+    ['https://tackquote.com:8443/f/acme/contact-us?embed=1', $gfApi, ''],
+    ['https://u:p@tackquote.com/f/acme/contact-us?embed=1', $gfApi, ''],
+    ['https://tackquote.com/f/acme/contact-us?embed=1#x', $gfApi, ''],
+    ['https://tackquote.com/f/acme/contact-us?embed=1&x=2', $gfApi, ''],
+    ['https://tackquote.com/f/acme/contact-us?embed=0', $gfApi, ''],
+    ['https://tackquote.com/f/acme/contact-us', $gfApi, ''],
+    ['https://tackquote.com/f/acme/contact-us/?embed=1', $gfApi, ''],
+    ['https://tackquote.com/f/acme/Contact?embed=1', $gfApi, ''],
+    ['https://tackquote.com/f/acme/a--b?embed=1', $gfApi, ''],
+    ['https://tackquote.com/f/acme/x/y?embed=1', $gfApi, ''],
+    ['https://tackquote.com/f/../admin?embed=1', $gfApi, ''],
+    ['https://tackquote.com/f/acme/contact%2Dus?embed=1', $gfApi, ''],
+    [$gfOk . "\n", $gfApi, ''],
+    [' ' . $gfOk, $gfApi, ''],
+    ['https://tackquote.com\\@evil.example/f/acme/contact-us?embed=1', $gfApi, ''],
+    ['https:/tackquote.com/f/acme/contact-us?embed=1', $gfApi, ''],
+    ['//tackquote.com/f/acme/contact-us?embed=1', $gfApi, ''],
+    ['javascript:alert(1)//tackquote.com/f/a/b?embed=1', $gfApi, ''],
+    ['https://tackquote.com/f/acme/' . str_repeat('a', 121) . '?embed=1', $gfApi, ''],
+    ['', $gfApi, ''],
+    [['x'], $gfApi, ''],
+    [null, $gfApi, ''],
+    ['https://example.org/f/acme/contact-us?embed=1', 'https://api.example.org/v1', 'https://example.org/f/acme/contact-us?embed=1'],
+    [$gfOk, 'https://api.example.org/v1', ''],
+    [$gfOk, 'http://localhost:3001/v1', $gfOk],
+    ['https://staging.tackquote.com/f/acme/contact-us?embed=1', 'http://localhost:3001/v1', 'https://staging.tackquote.com/f/acme/contact-us?embed=1'],
+    ['https://nottackquote.com/f/acme/contact-us?embed=1', 'http://localhost:3001/v1', ''],
+];
+foreach ($gfCases as $i => $c) {
+    check('general forms: link case ' . $i . ' ' . json_encode($c[0]), function () use ($c) {
+        assertSame($c[2], GeneralForms::validateEmbedUrl($c[0], $c[1]), 'validateEmbedUrl');
+    });
+}
+
+check('general forms: the listener checks origin, source, type, a finite number, and clamps', function () use ($gfOk) {
+    $v = GeneralForms::frameVariables(['name' => 'Trade', 'slug' => 'contact-us', 'embedUrl' => $gfOk]);
+    assertTrue(preg_match('/^tackquote-form-contact-us-[0-9a-f]{8}$/', $v['frame_id']) === 1, 'frame id');
+    foreach (['o="https:\/\/tackquote.com"', 'e.origin!==o', 'e.source!==f.contentWindow', 'd.type!=="tackquote:form-height"',
+        'typeof h!=="number"||!isFinite(h)', 'Math.min(10000,Math.max(100,'] as $needle) {
+        assertTrue(strpos($v['listener'], $needle) !== false, 'listener lacks ' . $needle);
+    }
+    assertTrue(strpos($v['listener'], '</') === false, 'listener can end its script element');
+});
+
+check('general forms: the template carries the contract iframe and escapes every value', function () use ($root) {
+    $tpl = (string) file_get_contents($root . '/catalog/view/template/module/tackquote_form.twig');
+    assertTrue(strpos($tpl, 'sandbox="allow-scripts allow-forms allow-same-origin allow-popups"') !== false, 'sandbox');
+    assertTrue(strpos($tpl, 'referrerpolicy="strict-origin-when-cross-origin"') !== false && strpos($tpl, 'loading="lazy"') !== false, 'referrer/lazy');
+    foreach (['tq_form.embed_url', 'tq_form.frame_id', 'tq_form.title'] as $var) {
+        assertTrue(strpos($tpl, '{{ ' . $var . "|e('html_attr') }}") !== false, $var . ' unescaped');
+    }
+    assertSame(1, substr_count($tpl, '|raw'), 'only the listener is raw');
+    $admin = (string) file_get_contents($root . '/admin/view/template/module/tackquote_form.twig');
+    preg_match_all('/\{\{\s*([a-z_.]+)\s*\}\}/', $admin, $m);
+    assertSame(['header', 'column_left', 'footer'], array_values(array_unique($m[1])), 'admin outputs without |e');
+});
+
+// --- admin: the list and the instance save ----------------------------------
+final class GfFakeClient extends GfApiClient
+{
+    public array $calls = [];
+    public array $answer = [];
+
+    protected function exchange(string $method, string $path, ?array $body = null, ?string $base = null): array
+    {
+        $this->calls[] = $method . ' ' . $path;
+
+        return $this->answer;
+    }
+}
+
+final class GfCache
+{
+    public array $store = [];
+    public array $ttl = [];
+
+    public function get(string $key)
+    {
+        return $this->store[$key] ?? null;
+    }
+
+    public function set(string $key, $value, int $expire = 0): void
+    {
+        $this->store[$key] = $value;
+        $this->ttl[$key] = $expire;
+    }
+}
+
+final class GfModuleModel
+{
+    public array $added = [];
+    public array $edited = [];
+    public array $modules = [];
+
+    public function addModule(string $code, array $data): int
+    {
+        $this->added[] = [$code, $data];
+
+        return 1;
+    }
+
+    public function editModule(int $id, array $data): void
+    {
+        $this->edited[] = [$id, $data];
+    }
+
+    public function getModule(int $id): array
+    {
+        return $this->modules[$id] ?? [];
+    }
+}
+
+final class GfAdmin extends AdminTackquoteForm
+{
+    public GfFakeClient $fake;
+
+    protected function client(string $apiBase): GfApiClient
+    {
+        return $this->fake;
+    }
+}
+
+function gfAdmin(array $granted, array $post, GfFakeClient $client, GfCache $cache, GfModuleModel $modules): array
+{
+    $registry = new \Opencart\System\Engine\Registry();
+    $request = new \Tack\Test\Request();
+    $request->post = $post;
+    $response = new \Tack\Test\Response();
+    $registry->set('request', $request);
+    $registry->set('response', $response);
+    $registry->set('config', new \Tack\Test\Config(['module_tackquotes_api_url' => 'https://api.tackquote.com/v1', 'module_tackquotes_api_key' => 'k']));
+    $registry->set('user', new \Tack\Test\User($granted));
+    $registry->set('language', new \Tack\Test\Language());
+    $registry->set('url', new \Tack\Test\Url());
+    $registry->set('session', new \Tack\Test\Session());
+    $registry->set('document', new \Tack\Test\Document());
+    $registry->set('cache', $cache);
+    $registry->set('model_setting_module', $modules);
+    $registry->set('load', new \Tack\Test\Loader($registry, dirname(__DIR__) . '/admin/language/en-gb/module/tackquote_form.php'));
+    $c = new GfAdmin($registry);
+    $c->fake = $client;
+
+    return [$c, $response];
+}
+
+$gfAnswer = ['status' => 200, 'error' => null, 'data' => ['forms' => [
+    ['id' => '0F8FAD5B-D9CB-469F-A165-70867728950E', 'name' => 'Contact <b>us</b>', 'slug' => 'contact-us', 'embedUrl' => $gfOk],
+    ['id' => '7c9e6679-7425-40de-944b-e07fc1f90ae7', 'name' => 'Bad', 'embedUrl' => 'https://evil.example/f/acme/x?embed=1'],
+    'junk',
+]]];
+
+check('general forms: the list is asked once, cleaned, and kept five minutes', function () use ($gfAnswer, $gfOk) {
+    $client = new GfFakeClient('https://api.tackquote.com/v1', 'k');
+    $client->answer = $gfAnswer;
+    $cache = new GfCache();
+    [$c] = gfAdmin([], [], $client, $cache, new GfModuleModel());
+    $list = $c->formList(false);
+    assertSame(['GET /integrations/opencart/general-forms'], $client->calls, 'route');
+    assertSame([['id' => '0f8fad5b-d9cb-469f-a165-70867728950e', 'name' => 'Contact us', 'slug' => 'contact-us', 'embedUrl' => $gfOk]], $list['forms'], 'cleaned');
+    $c->formList(false);
+    assertSame(1, count($client->calls), 'cached');
+    assertSame([300], array_values($cache->ttl), 'five minutes');
+    $c->formList(true);
+    assertSame(2, count($client->calls), 'refresh asks again');
+});
+
+check('general forms: a failure is worded like Test connection and not cached', function () {
+    $client = new GfFakeClient('https://api.tackquote.com/v1', 'k');
+    $client->answer = ['status' => 401, 'error' => 'Unauthorized', 'data' => []];
+    $cache = new GfCache();
+    [$c] = gfAdmin([], [], $client, $cache, new GfModuleModel());
+    $r = $c->formList(false);
+    assertTrue(strpos($r['error'], 'TackQuote rejected this API key') === 0, 'wording: ' . $r['error']);
+    assertSame([], $cache->store, 'not cached');
+    assertTrue(strpos($c->failureMessage(404, 'x'), 'does not list General forms yet') !== false, '404 wording');
+    assertTrue(strpos($c->failureMessage(403, '<b>Plan</b>'), '<b>') === false, 'markup stripped');
+    $noKey = new GfApiClient('https://api.tackquote.com/v1', '');
+    assertTrue($noKey->getGeneralForms()['error'] !== null, 'no key, no request');
+});
+
+check('general forms: a save stores the link the list gave, never a posted one', function () use ($gfAnswer, $gfOk) {
+    $client = new GfFakeClient('https://api.tackquote.com/v1', 'k');
+    $client->answer = $gfAnswer;
+    $modules = new GfModuleModel();
+    [$c, $response] = gfAdmin(['modify:extension/tack/module/tackquote_form'], [
+        'name' => 'Contact block', 'form_id' => '0f8fad5b-d9cb-469f-a165-70867728950e', 'status' => '1',
+        'embed_url' => 'https://evil.example/f/acme/contact-us?embed=1',
+    ], $client, new GfCache(), $modules);
+    $c->save();
+    $json = json_decode($response->output, true);
+    assertTrue(isset($json['success']), 'success: ' . $response->output);
+    assertSame('tack.tackquote_form', $modules->added[0][0], 'module code');
+    assertSame(['name' => 'Contact block', 'form_id' => '0f8fad5b-d9cb-469f-a165-70867728950e', 'form_name' => 'Contact us', 'embed_url' => $gfOk, 'status' => 1], $modules->added[0][1], 'saved values');
+});
+
+check('general forms: a save refuses a form id the list does not hold, and a user without permission', function () use ($gfAnswer) {
+    $client = new GfFakeClient('https://api.tackquote.com/v1', 'k');
+    $client->answer = $gfAnswer;
+    $modules = new GfModuleModel();
+    [$c, $response] = gfAdmin([], ['name' => 'Contact block', 'form_id' => '7c9e6679-7425-40de-944b-e07fc1f90ae7'], $client, new GfCache(), $modules);
+    $c->save();
+    $json = json_decode($response->output, true);
+    assertTrue(isset($json['error']['warning'], $json['error']['form_id']), 'errors: ' . $response->output);
+    assertSame([], $modules->added, 'nothing written');
+});
+
+// --- storefront ----------------------------------------------------------------
+function gfCatalog(): array
+{
+    $registry = new \Opencart\System\Engine\Registry();
+    $registry->set('config', new \Tack\Test\Config(['module_tackquotes_api_url' => 'https://api.tackquote.com/v1']));
+    $loader = new \Tack\Test\Loader($registry, dirname(__DIR__) . '/catalog/language/en-gb/module/tackquotes.php');
+    $registry->set('load', $loader);
+    $registry->set('language', new \Tack\Test\Language());
+
+    return [new CatalogTackquoteForm($registry), $loader];
+}
+
+check('general forms: the storefront frames a saved, valid link', function () use ($gfOk) {
+    [$c, $loader] = gfCatalog();
+    $out = $c->index(['status' => 1, 'form_name' => 'Contact <i>us</i>', 'embed_url' => $gfOk]);
+    assertSame('<!-- rendered extension/tack/module/tackquote_form -->', $out, 'rendered');
+    assertSame($gfOk, $loader->viewData['tq_form']['embed_url'], 'link');
+    assertSame('Contact us', $loader->viewData['tq_form']['title'], 'title tag-free');
+});
+
+check('general forms: a tampered saved link renders nothing', function () {
+    [$c, $loader] = gfCatalog();
+    assertSame('', $c->index(['status' => 1, 'embed_url' => 'https://evil.example/f/acme/contact-us?embed=1']), 'tampered');
+    assertSame('', $c->index(['status' => 0, 'embed_url' => 'https://tackquote.com/f/acme/contact-us?embed=1']), 'disabled');
+    assertSame('', $c->index([]), 'empty');
+    assertSame([], $loader->viewCalls, 'no view rendered');
+});

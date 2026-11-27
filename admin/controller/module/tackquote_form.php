@@ -1,0 +1,181 @@
+<?php
+/**
+ * "TackQuote form" module (1.4.0), admin side.
+ *
+ * Route: extension/tack/module/tackquote_form (Extensions > Modules > TackQuote form).
+ * One module instance per placed form, like core's HTML Content module: each instance
+ * stores a name, the chosen form (its id, name and embed link) and a status, through
+ * core's setting/module model, and is placed with Design > Layouts at any position.
+ *
+ * The form picker lists the seller's TackQuote General forms from
+ * `GET /integrations/opencart/general-forms`, kept five minutes in OpenCart's cache. A
+ * save accepts only a form id that list holds and stores the link the LIST gave, never a
+ * posted one. The storefront (catalog side) checks that link again on every render.
+ *
+ * Multi-instance contract (UNVERIFIED in a running 4.0.x/4.1.x admin; read from core's own
+ * extension/opencart/module/html controller): `model_setting_module->addModule(
+ * 'tack.tackquote_form', $data)` returns the new module_id, `editModule($id, $data)` and
+ * `getModule($id)` read and write the same array, and the storefront layout calls the
+ * catalog controller with that array when its `status` is set.
+ */
+
+namespace Opencart\Admin\Controller\Extension\Tack\Module;
+
+use Opencart\System\Engine\Controller;
+use Opencart\System\Library\Extension\Tack\ApiClient;
+use Opencart\System\Library\Extension\Tack\GeneralForms;
+
+class TackquoteForm extends Controller
+{
+    private const PERMISSION = 'extension/tack/module/tackquote_form';
+
+    /**
+     * The edit page. GET only.
+     */
+    public function index(): void
+    {
+        $this->load->language('extension/tack/module/tackquote_form');
+        $this->document->setTitle($this->language->get('heading_title'));
+
+        $token = 'user_token=' . $this->session->data['user_token'];
+        $moduleId = (int) ($this->request->get['module_id'] ?? 0);
+
+        $data['breadcrumbs'] = [
+            ['text' => $this->language->get('text_home'), 'href' => $this->url->link('common/dashboard', $token, true)],
+            ['text' => $this->language->get('text_extension'), 'href' => $this->url->link('marketplace/extension', $token . '&type=module', true)],
+            ['text' => $this->language->get('heading_title'), 'href' => $this->url->link('extension/tack/module/tackquote_form', $token . ($moduleId ? '&module_id=' . $moduleId : ''), true)],
+        ];
+        $data['save'] = $this->url->link('extension/tack/module/tackquote_form.save', $token . ($moduleId ? '&module_id=' . $moduleId : ''), true);
+        $data['back'] = $this->url->link('marketplace/extension', $token . '&type=module', true);
+
+        $module = [];
+        if ($moduleId) {
+            $this->load->model('setting/module');
+            $module = (array) $this->model_setting_module->getModule($moduleId);
+        }
+        $data['name'] = (string) ($module['name'] ?? '');
+        $data['form_id'] = (string) ($module['form_id'] ?? '');
+        $data['status'] = (int) ($module['status'] ?? 1);
+
+        $list = $this->formList((bool) ($this->request->get['refresh'] ?? false));
+        $data['forms'] = $list['forms'];
+        $data['forms_error'] = $list['error'];
+        $data['refresh'] = $this->url->link('extension/tack/module/tackquote_form', $token . ($moduleId ? '&module_id=' . $moduleId : '') . '&refresh=1', true);
+
+        foreach (['heading_title', 'text_edit', 'text_enabled', 'text_disabled', 'text_choose', 'text_help',
+            'entry_name', 'entry_form', 'entry_status', 'button_save', 'button_cancel', 'button_refresh'] as $key) {
+            $data[$key] = $this->language->get($key);
+        }
+
+        $data['header'] = $this->load->controller('common/header');
+        $data['column_left'] = $this->load->controller('common/column_left');
+        $data['footer'] = $this->load->controller('common/footer');
+
+        $this->response->setOutput($this->load->view('extension/tack/module/tackquote_form', $data));
+    }
+
+    /**
+     * Saves one instance and answers JSON (the core admin form contract, see tackquotes.php).
+     */
+    public function save(): void
+    {
+        $this->load->language('extension/tack/module/tackquote_form');
+        $json = [];
+
+        if (!$this->user->hasPermission('modify', self::PERMISSION)) {
+            $json['error']['warning'] = $this->language->get('error_permission');
+        }
+
+        $name = trim((string) ($this->request->post['name'] ?? ''));
+        if (mb_strlen($name) < 3 || mb_strlen($name) > 64) {
+            $json['error']['name'] = $this->language->get('error_name');
+        }
+
+        // Only a form the TackQuote list holds, with the link the LIST gave.
+        $formId = strtolower(trim((string) ($this->request->post['form_id'] ?? '')));
+        $chosen = null;
+        foreach ($this->formList(false)['forms'] as $form) {
+            if ($form['id'] === $formId) {
+                $chosen = $form;
+            }
+        }
+        if ($chosen === null) {
+            $json['error']['form_id'] = $this->language->get('error_form');
+        }
+
+        if (!$json) {
+            $values = [
+                'name' => $name,
+                'form_id' => $chosen['id'],
+                'form_name' => $chosen['name'],
+                'embed_url' => $chosen['embedUrl'],
+                'status' => (int) ($this->request->post['status'] ?? 0) === 1 ? 1 : 0,
+            ];
+            $this->load->model('setting/module');
+            $moduleId = (int) ($this->request->get['module_id'] ?? 0);
+            if ($moduleId) {
+                $this->model_setting_module->editModule($moduleId, $values);
+            } else {
+                $this->model_setting_module->addModule('tack.tackquote_form', $values);
+            }
+            $json['success'] = $this->language->get('text_success');
+        }
+
+        $this->response->addHeader('Content-Type: application/json');
+        $this->response->setOutput(json_encode($json));
+    }
+
+    /**
+     * The seller's General forms, kept five minutes in OpenCart's cache. A failure is not
+     * cached, so Refresh really asks again.
+     *
+     * @return array{forms: array<int, array{id: string, name: string, slug: string, embedUrl: string}>, error: string}
+     */
+    public function formList(bool $force): array
+    {
+        $apiBase = (string) ($this->config->get('module_tackquotes_api_url') ?: 'https://api.tackquote.com/v1');
+        $key = GeneralForms::CACHE_KEY . '.' . substr(hash('sha256', $apiBase . '|' . (string) $this->config->get('module_tackquotes_api_key')), 0, 12);
+        if (!$force) {
+            $cached = $this->cache->get($key);
+            if (is_array($cached)) {
+                return ['forms' => $cached, 'error' => ''];
+            }
+        }
+
+        $answer = $this->client($apiBase)->getGeneralForms();
+        if ($answer['error'] !== null) {
+            return ['forms' => [], 'error' => $this->failureMessage((int) $answer['status'], (string) $answer['error'])];
+        }
+        if (!isset($answer['data']['forms']) || !is_array($answer['data']['forms'])) {
+            return ['forms' => [], 'error' => $this->language->get('error_list_shape')];
+        }
+        $forms = GeneralForms::cleanList($answer['data'], $apiBase);
+        $this->cache->set($key, $forms, GeneralForms::TTL);
+
+        return ['forms' => $forms, 'error' => ''];
+    }
+
+    /**
+     * Why the list could not be read, in the wording the settings page's Test connection uses.
+     */
+    public function failureMessage(int $status, string $message): string
+    {
+        $this->load->language('extension/tack/module/tackquote_form');
+        if ($status === 401) {
+            return $this->language->get('error_list_key_rejected');
+        }
+        if ($status === 404) {
+            return $this->language->get('error_list_missing');
+        }
+
+        return sprintf($this->language->get('error_list_failed'), strip_tags($message));
+    }
+
+    /**
+     * The API client. A seam for the tests.
+     */
+    protected function client(string $apiBase): ApiClient
+    {
+        return new ApiClient($apiBase, (string) $this->config->get('module_tackquotes_api_key'));
+    }
+}

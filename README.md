@@ -44,6 +44,24 @@ exactly these names.
 > invariant from `scripts/package-integrations.sh`; that script is not part of this
 > repository — `scripts/package.sh` builds the artifacts here.)
 
+> **New in 1.4.0 — your TackQuote forms on your pages.** A new module, **TackQuote form**
+> (Extensions > Modules; one instance per form, placed with Design > Layouts at any
+> position), shows one of your TackQuote General forms (built in TackQuote under Forms) by
+> framing its hosted page from the TackQuote website, which runs the form, its spam check and
+> its limits, and receives the submission. Nothing a visitor types reaches OpenCart and no
+> route is added for it. The form picker reads `GET /integrations/opencart/general-forms`
+> (UNVERIFIED until the TackQuote side ships) in the admin only, kept five minutes in
+> OpenCart's cache; a save stores the link that list gave, never a posted one. The storefront
+> never asks TackQuote: it checks the saved link again on every render (https, the website
+> host that belongs to the API URL — `api.tackquote.com` gives `tackquote.com`, an API URL
+> that is not `api.<host>` allows tackquote.com and its subdomains — `/f/<workspace>/<form>`,
+> the query exactly `embed=1`) and renders nothing otherwise. The iframe is sandboxed
+> (`allow-scripts allow-forms allow-same-origin allow-popups`), lazy, sends only the origin as
+> referrer, and grows with the form through a listener that accepts only its own iframe and
+> TackQuote's origin, type `tackquote:form-height`, a finite height clamped to 100 to 10,000 px.
+> The multi-instance module contract (`setting/module` `addModule`/`editModule`/`getModule`)
+> is read from core's HTML Content module and is UNVERIFIED in a running admin.
+
 > **New in 1.3.2 — Test connection no longer reports a wrong API key as connected.**
 > The button calls `GET /integrations/opencart/ping`, which TackQuote authenticates
 > with the API key. It used to fall back to `GET /health` when the ping failed for any
@@ -123,6 +141,7 @@ exactly these names.
 ├── README.md
 ├── admin/
 │   ├── controller/module/tackquotes.php          settings screen + Test connection
+│   ├── controller/module/tackquote_form.php      1.4.0: "TackQuote form" module instances
 │   ├── language/en-gb/module/tackquotes.php
 │   └── view/template/module/tackquotes.twig
 ├── catalog/

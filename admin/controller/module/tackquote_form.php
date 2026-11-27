@@ -29,6 +29,9 @@ class TackquoteForm extends Controller
 {
     private const PERMISSION = 'extension/tack/module/tackquote_form';
 
+    /** The module code instances are stored under (`<extension>.<module>`). */
+    private const CODE = 'tack.tackquote_form';
+
     /**
      * The edit page. GET only.
      */
@@ -53,7 +56,8 @@ class TackquoteForm extends Controller
             $this->load->model('setting/module');
             $module = (array) $this->model_setting_module->getModule($moduleId);
         }
-        $data['name'] = (string) ($module['name'] ?? '');
+        // Stored as core stores it (Request-encoded); decoded here because the template escapes once.
+        $data['name'] = html_entity_decode((string) ($module['name'] ?? ''), ENT_QUOTES, 'UTF-8');
         $data['form_id'] = (string) ($module['form_id'] ?? '');
         $data['status'] = (int) ($module['status'] ?? 1);
 
@@ -86,10 +90,13 @@ class TackquoteForm extends Controller
             $json['error']['warning'] = $this->language->get('error_permission');
         }
 
-        // OpenCart's Request HTML-encodes every POST value; store the plain text, the template
-        // escapes it once on output (stored encoded, it showed as "A &amp;amp; B").
-        $name = trim(html_entity_decode((string) ($this->request->post['name'] ?? ''), ENT_QUOTES, 'UTF-8'));
-        if (mb_strlen($name) < 3 || mb_strlen($name) > 64) {
+        // OpenCart's Request HTML-encodes every POST value, and core stores it ENCODED: the
+        // Extensions > Modules list prints {{ module.name }} raw (Twig autoescape is off), so a
+        // decoded name would be stored XSS there. The length rule reads the decoded text; only
+        // this module's own edit field decodes it again (index()), where |e escapes it once.
+        $name = trim((string) ($this->request->post['name'] ?? ''));
+        $plainName = html_entity_decode($name, ENT_QUOTES, 'UTF-8');
+        if (mb_strlen($plainName) < 3 || mb_strlen($plainName) > 64) {
             $json['error']['name'] = $this->language->get('error_name');
         }
 
@@ -110,7 +117,13 @@ class TackquoteForm extends Controller
         if ($moduleId) {
             $this->load->model('setting/module');
             $existing = (array) $this->model_setting_module->getModule($moduleId);
-            if (!isset($existing['form_id'], $existing['embed_url'])) {
+            $ours = false;
+            foreach ((array) $this->model_setting_module->getModulesByCode(self::CODE) as $row) {
+                if ((int) ($row['module_id'] ?? 0) === $moduleId) {
+                    $ours = true;
+                }
+            }
+            if (!$ours || !isset($existing['form_id'], $existing['embed_url'])) {
                 $json['error']['warning'] = $this->language->get('error_not_this_module');
             }
         }
@@ -127,7 +140,7 @@ class TackquoteForm extends Controller
             if ($moduleId) {
                 $this->model_setting_module->editModule($moduleId, $values);
             } else {
-                $this->model_setting_module->addModule('tack.tackquote_form', $values);
+                $this->model_setting_module->addModule(self::CODE, $values);
             }
             $json['success'] = $this->language->get('text_success');
         }

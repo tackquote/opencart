@@ -142,6 +142,14 @@ final class GfModuleModel
     {
         return $this->modules[$id] ?? [];
     }
+
+    /** @var array<string, list<int>> module ids per code */
+    public array $codes = [];
+
+    public function getModulesByCode(string $code): array
+    {
+        return array_map(static fn (int $id): array => ['module_id' => $id, 'code' => $code], $this->codes[$code] ?? []);
+    }
 }
 
 final class GfAdmin extends AdminTackquoteForm
@@ -237,7 +245,7 @@ check('general forms: a save stores the link the list gave, never a posted one',
     $json = json_decode($response->output, true);
     assertTrue(isset($json['success']), 'success: ' . $response->output);
     assertSame('tack.tackquote_form', $modules->added[0][0], 'module code');
-    assertSame(['name' => 'Contact & quote', 'form_id' => '0f8fad5b-d9cb-469f-a165-70867728950e', 'form_name' => 'Contact us', 'embed_url' => $gfOk, 'status' => 1], $modules->added[0][1], 'saved values');
+    assertSame(['name' => 'Contact &amp; quote', 'form_id' => '0f8fad5b-d9cb-469f-a165-70867728950e', 'form_name' => 'Contact us', 'embed_url' => $gfOk, 'status' => 1], $modules->added[0][1], 'saved values');
 });
 
 check('general forms: a save refuses a form id the list does not hold, and a user without permission', function () use ($gfAnswer) {
@@ -285,12 +293,22 @@ check('general forms: editing refuses a module id that is not a TackQuote form i
     $modules = new GfModuleModel();
     $modules->modules[7] = ['name' => 'Some banner', 'banner_id' => 3, 'status' => 1];
     $modules->modules[8] = ['name' => 'Old', 'form_id' => 'x', 'embed_url' => $gfOk, 'status' => 1];
+    $modules->modules[9] = ['name' => 'Lookalike', 'form_id' => 'x', 'embed_url' => $gfOk, 'status' => 1];
+    $modules->modules[10] = ['name' => 'Broken', 'status' => 1];
+    $modules->codes['tack.tackquote_form'] = [8, 10];
+    $modules->codes['opencart.html'] = [7, 9];
     $post = ['name' => 'Contact block', 'form_id' => '0f8fad5b-d9cb-469f-a165-70867728950e', 'status' => '1'];
     [$c, $response] = gfAdmin(['modify:extension/tack/module/tackquote_form'], $post, $client, new GfCache(), $modules, 7);
     $c->save();
     $json = json_decode($response->output, true);
     assertTrue(isset($json['error']['warning']), 'refused: ' . $response->output);
     assertSame([], $modules->edited, 'another module untouched');
+    [$c, $response] = gfAdmin(['modify:extension/tack/module/tackquote_form'], $post, $client, new GfCache(), $modules, 9);
+    $c->save();
+    assertSame([], $modules->edited, 'a module of another code is refused even when its settings look like ours');
+    [$c, $response] = gfAdmin(['modify:extension/tack/module/tackquote_form'], $post, $client, new GfCache(), $modules, 10);
+    $c->save();
+    assertSame([], $modules->edited, 'an instance of this code without form_id/embed_url is refused');
     [$c, $response] = gfAdmin(['modify:extension/tack/module/tackquote_form'], $post, $client, new GfCache(), $modules, 8);
     $c->save();
     assertSame(8, $modules->edited[0][0] ?? null, 'own instance edited');
@@ -300,4 +318,18 @@ check('general forms: formList and failureMessage are not public routes', functi
     foreach (['formList', 'failureMessage'] as $method) {
         assertTrue((new ReflectionMethod(AdminTackquoteForm::class, $method))->isProtected(), $method . ' is reachable as a route');
     }
+});
+
+check('general forms: a name with markup is stored Request-encoded, as core stores it', function () use ($gfAnswer) {
+    $client = new GfFakeClient('https://api.tackquote.com/v1', 'k');
+    $client->answer = $gfAnswer;
+    $modules = new GfModuleModel();
+    // What OpenCart's Request hands the controller for "<img src=x onerror=alert(1)>".
+    $encoded = htmlspecialchars('<img src=x onerror=alert(1)>', ENT_COMPAT, 'UTF-8');
+    [$c, $response] = gfAdmin(['modify:extension/tack/module/tackquote_form'], [
+        'name' => $encoded, 'form_id' => '0f8fad5b-d9cb-469f-a165-70867728950e', 'status' => '1',
+    ], $client, new GfCache(), $modules);
+    $c->save();
+    assertSame($encoded, $modules->added[0][1]['name'] ?? null, 'stored encoded');
+    assertTrue(strpos((string) ($modules->added[0][1]['name'] ?? ''), '<') === false, 'no raw markup stored');
 });

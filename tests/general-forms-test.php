@@ -148,13 +148,23 @@ final class GfAdmin extends AdminTackquoteForm
 {
     public GfFakeClient $fake;
 
+    public function listFor(bool $force): array
+    {
+        return $this->formList($force);
+    }
+
+    public function messageFor(int $status, string $message): string
+    {
+        return $this->failureMessage($status, $message);
+    }
+
     protected function client(string $apiBase): GfApiClient
     {
         return $this->fake;
     }
 }
 
-function gfAdmin(array $granted, array $post, GfFakeClient $client, GfCache $cache, GfModuleModel $modules): array
+function gfAdmin(array $granted, array $post, GfFakeClient $client, GfCache $cache, GfModuleModel $modules, int $moduleId = 0): array
 {
     $registry = new \Opencart\System\Engine\Registry();
     $request = new \Tack\Test\Request();
@@ -170,6 +180,9 @@ function gfAdmin(array $granted, array $post, GfFakeClient $client, GfCache $cac
     $registry->set('document', new \Tack\Test\Document());
     $registry->set('cache', $cache);
     $registry->set('model_setting_module', $modules);
+    if ($moduleId) {
+        $request->get['module_id'] = (string) $moduleId;
+    }
     $registry->set('load', new \Tack\Test\Loader($registry, dirname(__DIR__) . '/admin/language/en-gb/module/tackquote_form.php'));
     $c = new GfAdmin($registry);
     $c->fake = $client;
@@ -188,13 +201,13 @@ check('general forms: the list is asked once, cleaned, and kept five minutes', f
     $client->answer = $gfAnswer;
     $cache = new GfCache();
     [$c] = gfAdmin([], [], $client, $cache, new GfModuleModel());
-    $list = $c->formList(false);
+    $list = $c->listFor(false);
     assertSame(['GET /integrations/opencart/general-forms'], $client->calls, 'route');
     assertSame([['id' => '0f8fad5b-d9cb-469f-a165-70867728950e', 'name' => 'Contact us', 'slug' => 'contact-us', 'embedUrl' => $gfOk]], $list['forms'], 'cleaned');
-    $c->formList(false);
+    $c->listFor(false);
     assertSame(1, count($client->calls), 'cached');
     assertSame([300], array_values($cache->ttl), 'five minutes');
-    $c->formList(true);
+    $c->listFor(true);
     assertSame(2, count($client->calls), 'refresh asks again');
 });
 
@@ -203,11 +216,11 @@ check('general forms: a failure is worded like Test connection and not cached', 
     $client->answer = ['status' => 401, 'error' => 'Unauthorized', 'data' => []];
     $cache = new GfCache();
     [$c] = gfAdmin([], [], $client, $cache, new GfModuleModel());
-    $r = $c->formList(false);
+    $r = $c->listFor(false);
     assertTrue(strpos($r['error'], 'TackQuote rejected this API key') === 0, 'wording: ' . $r['error']);
     assertSame([], $cache->store, 'not cached');
-    assertTrue(strpos($c->failureMessage(404, 'x'), 'does not list General forms yet') !== false, '404 wording');
-    assertTrue(strpos($c->failureMessage(403, '<b>Plan</b>'), '<b>') === false, 'markup stripped');
+    assertTrue(strpos($c->messageFor(404, 'x'), 'does not list General forms yet') !== false, '404 wording');
+    assertTrue(strpos($c->messageFor(403, '<b>Plan</b>'), '<b>') === false, 'markup stripped');
     $noKey = new GfApiClient('https://api.tackquote.com/v1', '');
     assertTrue($noKey->getGeneralForms()['error'] !== null, 'no key, no request');
 });
@@ -217,14 +230,14 @@ check('general forms: a save stores the link the list gave, never a posted one',
     $client->answer = $gfAnswer;
     $modules = new GfModuleModel();
     [$c, $response] = gfAdmin(['modify:extension/tack/module/tackquote_form'], [
-        'name' => 'Contact block', 'form_id' => '0f8fad5b-d9cb-469f-a165-70867728950e', 'status' => '1',
+        'name' => 'Contact &amp; quote', 'form_id' => '0f8fad5b-d9cb-469f-a165-70867728950e', 'status' => '1',
         'embed_url' => 'https://evil.example/f/acme/contact-us?embed=1',
     ], $client, new GfCache(), $modules);
     $c->save();
     $json = json_decode($response->output, true);
     assertTrue(isset($json['success']), 'success: ' . $response->output);
     assertSame('tack.tackquote_form', $modules->added[0][0], 'module code');
-    assertSame(['name' => 'Contact block', 'form_id' => '0f8fad5b-d9cb-469f-a165-70867728950e', 'form_name' => 'Contact us', 'embed_url' => $gfOk, 'status' => 1], $modules->added[0][1], 'saved values');
+    assertSame(['name' => 'Contact & quote', 'form_id' => '0f8fad5b-d9cb-469f-a165-70867728950e', 'form_name' => 'Contact us', 'embed_url' => $gfOk, 'status' => 1], $modules->added[0][1], 'saved values');
 });
 
 check('general forms: a save refuses a form id the list does not hold, and a user without permission', function () use ($gfAnswer) {
@@ -264,4 +277,27 @@ check('general forms: a tampered saved link renders nothing', function () {
     assertSame('', $c->index(['status' => 0, 'embed_url' => 'https://tackquote.com/f/acme/contact-us?embed=1']), 'disabled');
     assertSame('', $c->index([]), 'empty');
     assertSame([], $loader->viewCalls, 'no view rendered');
+});
+
+check('general forms: editing refuses a module id that is not a TackQuote form instance', function () use ($gfAnswer, $gfOk) {
+    $client = new GfFakeClient('https://api.tackquote.com/v1', 'k');
+    $client->answer = $gfAnswer;
+    $modules = new GfModuleModel();
+    $modules->modules[7] = ['name' => 'Some banner', 'banner_id' => 3, 'status' => 1];
+    $modules->modules[8] = ['name' => 'Old', 'form_id' => 'x', 'embed_url' => $gfOk, 'status' => 1];
+    $post = ['name' => 'Contact block', 'form_id' => '0f8fad5b-d9cb-469f-a165-70867728950e', 'status' => '1'];
+    [$c, $response] = gfAdmin(['modify:extension/tack/module/tackquote_form'], $post, $client, new GfCache(), $modules, 7);
+    $c->save();
+    $json = json_decode($response->output, true);
+    assertTrue(isset($json['error']['warning']), 'refused: ' . $response->output);
+    assertSame([], $modules->edited, 'another module untouched');
+    [$c, $response] = gfAdmin(['modify:extension/tack/module/tackquote_form'], $post, $client, new GfCache(), $modules, 8);
+    $c->save();
+    assertSame(8, $modules->edited[0][0] ?? null, 'own instance edited');
+});
+
+check('general forms: formList and failureMessage are not public routes', function () {
+    foreach (['formList', 'failureMessage'] as $method) {
+        assertTrue((new ReflectionMethod(AdminTackquoteForm::class, $method))->isProtected(), $method . ' is reachable as a route');
+    }
 });

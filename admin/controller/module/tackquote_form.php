@@ -86,7 +86,9 @@ class TackquoteForm extends Controller
             $json['error']['warning'] = $this->language->get('error_permission');
         }
 
-        $name = trim((string) ($this->request->post['name'] ?? ''));
+        // OpenCart's Request HTML-encodes every POST value; store the plain text, the template
+        // escapes it once on output (stored encoded, it showed as "A &amp;amp; B").
+        $name = trim(html_entity_decode((string) ($this->request->post['name'] ?? ''), ENT_QUOTES, 'UTF-8'));
         if (mb_strlen($name) < 3 || mb_strlen($name) > 64) {
             $json['error']['name'] = $this->language->get('error_name');
         }
@@ -103,6 +105,16 @@ class TackquoteForm extends Controller
             $json['error']['form_id'] = $this->language->get('error_form');
         }
 
+        // Editing: only an instance of THIS module (its settings hold form_id and embed_url).
+        $moduleId = (int) ($this->request->get['module_id'] ?? 0);
+        if ($moduleId) {
+            $this->load->model('setting/module');
+            $existing = (array) $this->model_setting_module->getModule($moduleId);
+            if (!isset($existing['form_id'], $existing['embed_url'])) {
+                $json['error']['warning'] = $this->language->get('error_not_this_module');
+            }
+        }
+
         if (!$json) {
             $values = [
                 'name' => $name,
@@ -112,7 +124,6 @@ class TackquoteForm extends Controller
                 'status' => (int) ($this->request->post['status'] ?? 0) === 1 ? 1 : 0,
             ];
             $this->load->model('setting/module');
-            $moduleId = (int) ($this->request->get['module_id'] ?? 0);
             if ($moduleId) {
                 $this->model_setting_module->editModule($moduleId, $values);
             } else {
@@ -131,7 +142,7 @@ class TackquoteForm extends Controller
      *
      * @return array{forms: array<int, array{id: string, name: string, slug: string, embedUrl: string}>, error: string}
      */
-    public function formList(bool $force): array
+    protected function formList(bool $force): array
     {
         $apiBase = (string) ($this->config->get('module_tackquotes_api_url') ?: 'https://api.tackquote.com/v1');
         $key = GeneralForms::CACHE_KEY . '.' . substr(hash('sha256', $apiBase . '|' . (string) $this->config->get('module_tackquotes_api_key')), 0, 12);
@@ -158,7 +169,7 @@ class TackquoteForm extends Controller
     /**
      * Why the list could not be read, in the wording the settings page's Test connection uses.
      */
-    public function failureMessage(int $status, string $message): string
+    protected function failureMessage(int $status, string $message): string
     {
         $this->load->language('extension/tack/module/tackquote_form');
         if ($status === 401) {

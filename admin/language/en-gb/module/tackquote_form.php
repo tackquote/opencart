@@ -25,6 +25,7 @@ $_['button_refresh'] = 'Refresh the form list';
 // Error
 $_['error_permission'] = 'Warning: You do not have permission to modify the TackQuote form module!';
 $_['error_name'] = 'Module name must be between 3 and 64 characters!';
+$_['error_not_this_module'] = 'Warning: This module instance is not a TackQuote form. Open the TackQuote form module from Extensions > Modules.';
 $_['error_form'] = 'Choose one of your TackQuote forms.';
 $_['error_list_key_rejected'] = 'TackQuote rejected this API key. Check it in TackQuote under Settings > Developer > API keys.';
 $_['error_list_missing'] = 'This TackQuote server does not list General forms yet. Try again after TackQuote is updated.';

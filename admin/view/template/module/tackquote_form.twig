@@ -19,6 +19,9 @@
       <div class="card-header"><i class="fa-solid fa-pencil"></i> {{ text_edit|e }}</div>
       <div class="card-body">
         <p class="form-text">{{ text_help|e }}</p>
+        {% if module_error %}
+          <div class="alert alert-danger">{{ module_error|e }}</div>
+        {% endif %}
         {% if forms_error %}
           <div class="alert alert-warning">{{ forms_error|e }}</div>
         {% endif %}

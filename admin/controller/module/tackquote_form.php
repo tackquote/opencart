@@ -51,10 +51,16 @@ class TackquoteForm extends Controller
         $data['save'] = $this->url->link('extension/tack/module/tackquote_form.save', $token . ($moduleId ? '&module_id=' . $moduleId : ''), true);
         $data['back'] = $this->url->link('marketplace/extension', $token . '&type=module', true);
 
+        // Only an instance of THIS module is loaded (the same rule save() applies), so another
+        // module's settings never reach this page; a foreign id shows a warning and an empty form.
         $module = [];
+        $data['module_error'] = '';
         if ($moduleId) {
-            $this->load->model('setting/module');
-            $module = (array) $this->model_setting_module->getModule($moduleId);
+            if ($this->isOwnInstance($moduleId)) {
+                $module = (array) $this->model_setting_module->getModule($moduleId);
+            } else {
+                $data['module_error'] = $this->language->get('error_not_this_module');
+            }
         }
         // Stored as core stores it (Request-encoded); decoded here because the template escapes once.
         $data['name'] = html_entity_decode((string) ($module['name'] ?? ''), ENT_QUOTES, 'UTF-8');
@@ -98,6 +104,11 @@ class TackquoteForm extends Controller
         $plainName = html_entity_decode($name, ENT_QUOTES, 'UTF-8');
         if (mb_strlen($plainName) < 3 || mb_strlen($plainName) > 64) {
             $json['error']['name'] = $this->language->get('error_name');
+        } elseif (mb_strlen($name) > 64) {
+            // The ENCODED text is what is stored, and core's `module`.`name` is varchar(64)
+            // (system/helper/db_schema.php, read in the 4.1.0.4 source): "&" becomes "&amp;", so a
+            // 60-character name can be 70 stored characters and would be cut mid-entity.
+            $json['error']['name'] = $this->language->get('error_name_encoded');
         }
 
         // Only a form the TackQuote list holds, with the link the LIST gave.
@@ -114,18 +125,8 @@ class TackquoteForm extends Controller
 
         // Editing: only an instance of THIS module (its settings hold form_id and embed_url).
         $moduleId = (int) ($this->request->get['module_id'] ?? 0);
-        if ($moduleId) {
-            $this->load->model('setting/module');
-            $existing = (array) $this->model_setting_module->getModule($moduleId);
-            $ours = false;
-            foreach ((array) $this->model_setting_module->getModulesByCode(self::CODE) as $row) {
-                if ((int) ($row['module_id'] ?? 0) === $moduleId) {
-                    $ours = true;
-                }
-            }
-            if (!$ours || !isset($existing['form_id'], $existing['embed_url'])) {
-                $json['error']['warning'] = $this->language->get('error_not_this_module');
-            }
+        if ($moduleId && !$this->isOwnInstance($moduleId)) {
+            $json['error']['warning'] = $this->language->get('error_not_this_module');
         }
 
         if (!$json) {
@@ -147,6 +148,27 @@ class TackquoteForm extends Controller
 
         $this->response->addHeader('Content-Type: application/json');
         $this->response->setOutput(json_encode($json));
+    }
+
+    /**
+     * True only for an instance of THIS module: its id is among getModulesByCode(CODE) and its
+     * settings hold form_id and embed_url. Used by index() and save() alike.
+     */
+    protected function isOwnInstance(int $moduleId): bool
+    {
+        $this->load->model('setting/module');
+        $ours = false;
+        foreach ((array) $this->model_setting_module->getModulesByCode(self::CODE) as $row) {
+            if ((int) ($row['module_id'] ?? 0) === $moduleId) {
+                $ours = true;
+            }
+        }
+        if (!$ours) {
+            return false;
+        }
+        $existing = (array) $this->model_setting_module->getModule($moduleId);
+
+        return isset($existing['form_id'], $existing['embed_url']);
     }
 
     /**

@@ -8,6 +8,9 @@
  *   O2  `e.source!==f.contentWindow` removed    -> listener checks
  *   O3  save() stores the POSTED embed link     -> "a save stores the link the list gave"
  *   O4  catalog index() skips validateEmbedUrl  -> "a tampered saved link renders nothing"
+ *   O5  save() drops the encoded-length check   -> "a name whose ENCODED text passes 64 is refused"
+ *   O6  index() loads any module_id             -> "index() shows only this module's instances"
+ *   O7  index() stops decoding the stored name  -> "index() decodes the stored name once"
  */
 
 declare(strict_types=1);
@@ -191,11 +194,12 @@ function gfAdmin(array $granted, array $post, GfFakeClient $client, GfCache $cac
     if ($moduleId) {
         $request->get['module_id'] = (string) $moduleId;
     }
-    $registry->set('load', new \Tack\Test\Loader($registry, dirname(__DIR__) . '/admin/language/en-gb/module/tackquote_form.php'));
+    $loader = new \Tack\Test\Loader($registry, dirname(__DIR__) . '/admin/language/en-gb/module/tackquote_form.php');
+    $registry->set('load', $loader);
     $c = new GfAdmin($registry);
     $c->fake = $client;
 
-    return [$c, $response];
+    return [$c, $response, $loader];
 }
 
 $gfAnswer = ['status' => 200, 'error' => null, 'data' => ['forms' => [
@@ -332,4 +336,75 @@ check('general forms: a name with markup is stored Request-encoded, as core stor
     $c->save();
     assertSame($encoded, $modules->added[0][1]['name'] ?? null, 'stored encoded');
     assertTrue(strpos((string) ($modules->added[0][1]['name'] ?? ''), '<') === false, 'no raw markup stored');
+});
+
+check('general forms: a name whose ENCODED text passes 64 characters is refused (varchar(64))', function () use ($gfAnswer) {
+    $client = new GfFakeClient('https://api.tackquote.com/v1', 'k');
+    $client->answer = $gfAnswer;
+    $modules = new GfModuleModel();
+    // 60 decoded characters, 80 once Request encodes each "&" as "&amp;".
+    $encoded = htmlspecialchars(str_repeat('a&', 5) . str_repeat('b', 50), ENT_COMPAT, 'UTF-8');
+    assertSame(80, mb_strlen($encoded), 'fixture length');
+    [$c, $response] = gfAdmin(['modify:extension/tack/module/tackquote_form'], [
+        'name' => $encoded, 'form_id' => '0f8fad5b-d9cb-469f-a165-70867728950e', 'status' => '1',
+    ], $client, new GfCache(), $modules);
+    $c->save();
+    $json = json_decode($response->output, true);
+    assertTrue(isset($json['error']['name']) && strpos($json['error']['name'], 'special characters') !== false, 'refused: ' . $response->output);
+    assertSame([], $modules->added, 'nothing written');
+    // Exactly 64 encoded characters is accepted.
+    $ok = htmlspecialchars('a&' . str_repeat('b', 58), ENT_COMPAT, 'UTF-8');
+    assertSame(64, mb_strlen($ok), 'fixture length 64');
+    [$c, $response] = gfAdmin(['modify:extension/tack/module/tackquote_form'], [
+        'name' => $ok, 'form_id' => '0f8fad5b-d9cb-469f-a165-70867728950e', 'status' => '1',
+    ], $client, new GfCache(), $modules);
+    $c->save();
+    assertSame($ok, $modules->added[0][1]['name'] ?? null, '64 stored');
+});
+
+check('general forms: the edit path updates the own instance with the list link and the new name', function () use ($gfAnswer, $gfOk) {
+    $client = new GfFakeClient('https://api.tackquote.com/v1', 'k');
+    $client->answer = $gfAnswer;
+    $modules = new GfModuleModel();
+    $modules->modules[8] = ['name' => 'Old', 'form_id' => 'x', 'embed_url' => 'https://tackquote.com/f/acme/old?embed=1', 'status' => 1];
+    $modules->codes['tack.tackquote_form'] = [8];
+    [$c, $response] = gfAdmin(['modify:extension/tack/module/tackquote_form'], [
+        'name' => 'Trade &amp; quote', 'form_id' => '0f8fad5b-d9cb-469f-a165-70867728950e', 'status' => '0',
+    ], $client, new GfCache(), $modules, 8);
+    $c->save();
+    assertTrue(isset(json_decode($response->output, true)['success']), 'success: ' . $response->output);
+    assertSame([], $modules->added, 'no new instance');
+    assertSame([8, ['name' => 'Trade &amp; quote', 'form_id' => '0f8fad5b-d9cb-469f-a165-70867728950e', 'form_name' => 'Contact us', 'embed_url' => $gfOk, 'status' => 0]], $modules->edited[0] ?? null, 'edited values');
+});
+
+check('general forms: index() decodes the stored name once and selects the saved form', function () use ($gfAnswer, $gfOk) {
+    $client = new GfFakeClient('https://api.tackquote.com/v1', 'k');
+    $client->answer = $gfAnswer;
+    $modules = new GfModuleModel();
+    $modules->modules[8] = ['name' => 'Trade &amp; &lt;quote&gt;', 'form_id' => '0f8fad5b-d9cb-469f-a165-70867728950e', 'embed_url' => $gfOk, 'status' => 0];
+    $modules->codes['tack.tackquote_form'] = [8];
+    [$c, , $loader] = gfAdmin([], [], $client, new GfCache(), $modules, 8);
+    $c->index();
+    assertSame('Trade & <quote>', $loader->viewData['name'] ?? null, 'decoded once (the template escapes)');
+    assertSame('0f8fad5b-d9cb-469f-a165-70867728950e', $loader->viewData['form_id'] ?? null, 'form id');
+    assertSame(0, $loader->viewData['status'] ?? null, 'status');
+    assertSame('', $loader->viewData['module_error'] ?? null, 'no warning');
+});
+
+check("general forms: index() shows only this module's instances", function () use ($gfAnswer, $gfOk) {
+    $client = new GfFakeClient('https://api.tackquote.com/v1', 'k');
+    $client->answer = $gfAnswer;
+    $modules = new GfModuleModel();
+    $modules->modules[7] = ['name' => 'Secret banner', 'form_id' => 'x', 'embed_url' => $gfOk, 'status' => 0];
+    $modules->modules[10] = ['name' => 'Broken', 'status' => 0];
+    $modules->codes['opencart.html'] = [7];
+    $modules->codes['tack.tackquote_form'] = [10];
+    foreach ([7, 10] as $id) {
+        [$c, , $loader] = gfAdmin([], [], $client, new GfCache(), $modules, $id);
+        $c->index();
+        assertSame('', $loader->viewData['name'] ?? null, $id . ': another module\'s name not shown');
+        assertSame('', $loader->viewData['form_id'] ?? null, $id . ': no form id');
+        assertSame(1, $loader->viewData['status'] ?? null, $id . ': defaults');
+        assertTrue(strpos((string) ($loader->viewData['module_error'] ?? ''), 'not a TackQuote form') !== false, $id . ': warning shown');
+    }
 });

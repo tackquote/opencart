@@ -32,6 +32,10 @@ class TackquoteForm extends Controller
     /** The module code instances are stored under (`<extension>.<module>`). */
     private const CODE = 'tack.tackquote_form';
 
+    private const INSTANCE_OWN = 'own';
+    private const INSTANCE_INCOMPLETE = 'incomplete';
+    private const INSTANCE_FOREIGN = 'foreign';
+
     /**
      * The edit page. GET only.
      */
@@ -53,13 +57,18 @@ class TackquoteForm extends Controller
 
         // Only an instance of THIS module is loaded (the same rule save() applies), so another
         // module's settings never reach this page; a foreign id shows a warning and an empty form.
+        // An instance of this module that lost its form is loaded and asked to be saved again.
         $module = [];
         $data['module_error'] = '';
         if ($moduleId) {
-            if ($this->isOwnInstance($moduleId)) {
-                $module = (array) $this->model_setting_module->getModule($moduleId);
-            } else {
+            $state = $this->instanceState($moduleId);
+            if ($state === self::INSTANCE_FOREIGN) {
                 $data['module_error'] = $this->language->get('error_not_this_module');
+            } else {
+                $module = (array) $this->model_setting_module->getModule($moduleId);
+                if ($state === self::INSTANCE_INCOMPLETE) {
+                    $data['module_error'] = $this->language->get('error_resave');
+                }
             }
         }
         // Stored as core stores it (Request-encoded); decoded here because the template escapes once.
@@ -125,7 +134,9 @@ class TackquoteForm extends Controller
 
         // Editing: only an instance of THIS module (its settings hold form_id and embed_url).
         $moduleId = (int) ($this->request->get['module_id'] ?? 0);
-        if ($moduleId && !$this->isOwnInstance($moduleId)) {
+        // An instance of this module's code may be saved again even when its form was lost
+        // (that save is the repair); any other module's instance is refused.
+        if ($moduleId && $this->instanceState($moduleId) === self::INSTANCE_FOREIGN) {
             $json['error']['warning'] = $this->language->get('error_not_this_module');
         }
 
@@ -151,10 +162,12 @@ class TackquoteForm extends Controller
     }
 
     /**
-     * True only for an instance of THIS module: its id is among getModulesByCode(CODE) and its
-     * settings hold form_id and embed_url. Used by index() and save() alike.
+     * What a module_id is to this module: INSTANCE_FOREIGN unless its id is among
+     * getModulesByCode(CODE); INSTANCE_INCOMPLETE when it is ours but its settings lack
+     * form_id or embed_url (saving it again repairs it); else INSTANCE_OWN. Used by index()
+     * and save() alike.
      */
-    protected function isOwnInstance(int $moduleId): bool
+    protected function instanceState(int $moduleId): string
     {
         $this->load->model('setting/module');
         $ours = false;
@@ -164,11 +177,11 @@ class TackquoteForm extends Controller
             }
         }
         if (!$ours) {
-            return false;
+            return self::INSTANCE_FOREIGN;
         }
         $existing = (array) $this->model_setting_module->getModule($moduleId);
 
-        return isset($existing['form_id'], $existing['embed_url']);
+        return isset($existing['form_id'], $existing['embed_url']) ? self::INSTANCE_OWN : self::INSTANCE_INCOMPLETE;
     }
 
     /**

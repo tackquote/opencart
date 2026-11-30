@@ -90,6 +90,10 @@ check('general forms: the template carries the contract iframe and escapes every
     $admin = (string) file_get_contents($root . '/admin/view/template/module/tackquote_form.twig');
     preg_match_all('/\{\{\s*([a-z_.]+)\s*\}\}/', $admin, $m);
     assertSame(['header', 'column_left', 'footer'], array_values(array_unique($m[1])), 'admin outputs without |e');
+    foreach (['module_error', 'forms_error', 'name'] as $var) {
+        assertTrue(preg_match('/\{\{\s*' . $var . '\|e(\(\'html_attr\'\))?\s*\}\}/', $admin) === 1, $var . ' not escaped in the admin template');
+        assertTrue(preg_match('/\{\{\s*' . $var . '\s*(\|raw\s*)?\}\}/', $admin) === 0, $var . ' output raw');
+    }
 });
 
 // --- admin: the list and the instance save ----------------------------------
@@ -312,7 +316,8 @@ check('general forms: editing refuses a module id that is not a TackQuote form i
     assertSame([], $modules->edited, 'a module of another code is refused even when its settings look like ours');
     [$c, $response] = gfAdmin(['modify:extension/tack/module/tackquote_form'], $post, $client, new GfCache(), $modules, 10);
     $c->save();
-    assertSame([], $modules->edited, 'an instance of this code without form_id/embed_url is refused');
+    assertSame(10, $modules->edited[0][0] ?? null, 'an instance of this code without form_id/embed_url is saved again (the repair)');
+    $modules->edited = [];
     [$c, $response] = gfAdmin(['modify:extension/tack/module/tackquote_form'], $post, $client, new GfCache(), $modules, 8);
     $c->save();
     assertSame(8, $modules->edited[0][0] ?? null, 'own instance edited');
@@ -350,7 +355,7 @@ check('general forms: a name whose ENCODED text passes 64 characters is refused 
     ], $client, new GfCache(), $modules);
     $c->save();
     $json = json_decode($response->output, true);
-    assertTrue(isset($json['error']['name']) && strpos($json['error']['name'], 'special characters') !== false, 'refused: ' . $response->output);
+    assertTrue(isset($json['error']['name']) && strpos($json['error']['name'], 'once it is stored') !== false, 'refused: ' . $response->output);
     assertSame([], $modules->added, 'nothing written');
     // Exactly 64 encoded characters is accepted.
     $ok = htmlspecialchars('a&' . str_repeat('b', 58), ENT_COMPAT, 'UTF-8');
@@ -399,7 +404,7 @@ check("general forms: index() shows only this module's instances", function () u
     $modules->modules[10] = ['name' => 'Broken', 'status' => 0];
     $modules->codes['opencart.html'] = [7];
     $modules->codes['tack.tackquote_form'] = [10];
-    foreach ([7, 10] as $id) {
+    foreach ([7] as $id) {
         [$c, , $loader] = gfAdmin([], [], $client, new GfCache(), $modules, $id);
         $c->index();
         assertSame('', $loader->viewData['name'] ?? null, $id . ': another module\'s name not shown');
@@ -407,4 +412,25 @@ check("general forms: index() shows only this module's instances", function () u
         assertSame(1, $loader->viewData['status'] ?? null, $id . ': defaults');
         assertTrue(strpos((string) ($loader->viewData['module_error'] ?? ''), 'not a TackQuote form') !== false, $id . ': warning shown');
     }
+});
+
+check('general forms: index() asks to re-save an own instance that lost its form, and keeps its name', function () use ($gfAnswer) {
+    $client = new GfFakeClient('https://api.tackquote.com/v1', 'k');
+    $client->answer = $gfAnswer;
+    $modules = new GfModuleModel();
+    $modules->modules[10] = ['name' => 'Broken &amp; old', 'status' => 0];
+    $modules->codes['tack.tackquote_form'] = [10];
+    [$c, , $loader] = gfAdmin([], [], $client, new GfCache(), $modules, 10);
+    $c->index();
+    assertSame('Broken & old', $loader->viewData['name'] ?? null, 'own name kept');
+    $msg = (string) ($loader->viewData['module_error'] ?? '');
+    assertTrue(strpos($msg, 'save it again') !== false && strpos($msg, 'not a TackQuote form') === false, 're-save message: ' . $msg);
+});
+
+check('general forms: the encoded-length message names the characters in words', function () use ($root) {
+    $_ = [];
+    require $root . '/admin/language/en-gb/module/tackquote_form.php';
+    $m = (string) ($_['error_name_encoded'] ?? '');
+    assertTrue(strpos($m, 'ampersand') !== false && strpos($m, 'angle bracket') !== false && strpos($m, 'double quote') !== false, $m);
+    assertTrue(strpbrk($m, '&<>"') === false, 'raw characters in the message');
 });

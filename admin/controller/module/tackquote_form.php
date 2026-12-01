@@ -208,8 +208,11 @@ class TackquoteForm extends Controller
      * hit. OpenCart's file cache answers a MISS with an empty array, not null
      * (system/library/cache/file.php get(), `return [];` in 4.0.2.3 and 4.1.0.3), so a bare
      * is_array() test took every miss for an empty list and never asked TackQuote. The
-     * wrapper also keeps a real empty list (a seller with no forms) a valid hit. A hit is
-     * cleaned again, so a tampered cache file cannot add a link of another shape.
+     * wrapper also keeps a real empty list (a seller with no forms) a valid hit. Its `at`
+     * enforces the five minutes here, because 4.0.2.3's File::get() returns an expired entry
+     * (only 4.1 checks the expiry in get()). A hit is cleaned again, so a tampered cache file
+     * cannot add a link of another shape. The key carries a hash of the API URL and key, so
+     * changing either asks again.
      *
      * @return array{forms: array<int, array{id: string, name: string, slug: string, embedUrl: string}>, error: string}
      */
@@ -219,7 +222,9 @@ class TackquoteForm extends Controller
         $key = GeneralForms::CACHE_KEY . '.' . substr(hash('sha256', $apiBase . '|' . (string) $this->config->get('module_tackquotes_api_key')), 0, 12);
         if (!$force) {
             $cached = $this->cache->get($key);
-            if (is_array($cached) && isset($cached['forms'], $cached['at']) && is_array($cached['forms']) && is_int($cached['at'])) {
+            $now = time();
+            if (is_array($cached) && isset($cached['forms'], $cached['at']) && is_array($cached['forms']) && is_int($cached['at'])
+                && $cached['at'] <= $now && $now - $cached['at'] < GeneralForms::TTL) {
                 return ['forms' => GeneralForms::cleanList(['forms' => $cached['forms']], $apiBase), 'error' => ''];
             }
         }

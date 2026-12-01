@@ -15,6 +15,8 @@
  *   O9  save() reads only the URL's module_id    -> same check
  *   O10 permission checked after formList()      -> "no form list is read for a user who cannot save"
  *   O11 formList() hit test back to is_array()   -> "a plain page load with a cold cache asks TackQuote"
+ *   O12 formList() drops the age check           -> "an entry older than the TTL is a miss"
+ *   O13 formList() stops re-cleaning a hit        -> "a tampered cached list is cleaned on a hit"
  */
 
 declare(strict_types=1);
@@ -185,7 +187,7 @@ final class GfAdmin extends AdminTackquoteForm
     }
 }
 
-function gfAdmin(array $granted, array $post, GfFakeClient $client, GfCache $cache, GfModuleModel $modules, int $moduleId = 0): array
+function gfAdmin(array $granted, array $post, GfFakeClient $client, GfCache $cache, GfModuleModel $modules, int $moduleId = 0, string $apiKey = 'k'): array
 {
     $registry = new \Opencart\System\Engine\Registry();
     $request = new \Tack\Test\Request();
@@ -193,7 +195,7 @@ function gfAdmin(array $granted, array $post, GfFakeClient $client, GfCache $cac
     $response = new \Tack\Test\Response();
     $registry->set('request', $request);
     $registry->set('response', $response);
-    $registry->set('config', new \Tack\Test\Config(['module_tackquotes_api_url' => 'https://api.tackquote.com/v1', 'module_tackquotes_api_key' => 'k']));
+    $registry->set('config', new \Tack\Test\Config(['module_tackquotes_api_url' => 'https://api.tackquote.com/v1', 'module_tackquotes_api_key' => $apiKey]));
     $registry->set('user', new \Tack\Test\User($granted));
     $registry->set('language', new \Tack\Test\Language());
     $registry->set('url', new \Tack\Test\Url());
@@ -261,6 +263,52 @@ check('general forms: a plain page load with a cold cache asks TackQuote and sho
     $c->index();
     assertSame(1, count($failing->calls), 'a cold load with a failing key asks too');
     assertTrue(strpos((string) ($loader->viewData['forms_error'] ?? ''), 'TackQuote rejected this API key') === 0, 'and shows why: ' . ($loader->viewData['forms_error'] ?? ''));
+});
+
+check('general forms: an entry older than the TTL is a miss (4.0.2.3 File::get() returns expired entries)', function () use ($gfAnswer) {
+    $client = new GfFakeClient('https://api.tackquote.com/v1', 'k');
+    $client->answer = $gfAnswer;
+    $cache = new GfCache();
+    [$c] = gfAdmin([], [], $client, $cache, new GfModuleModel());
+    $c->listFor(false);
+    assertSame(1, count($client->calls), 'first read asks');
+    $key = array_keys($cache->store)[0];
+    $cache->store[$key]['at'] = time() - (GeneralForms::TTL + 1);
+    $c->listFor(false);
+    assertSame(2, count($client->calls), 'a 301-second-old entry asks again');
+    $cache->store[$key]['at'] = time() + 3600;
+    $c->listFor(false);
+    assertSame(3, count($client->calls), 'an entry dated in the future is a miss too');
+});
+
+check('general forms: a tampered cached list is cleaned on a hit', function () use ($gfAnswer, $gfOk) {
+    $client = new GfFakeClient('https://api.tackquote.com/v1', 'k');
+    $client->answer = $gfAnswer;
+    $cache = new GfCache();
+    [$c] = gfAdmin([], [], $client, $cache, new GfModuleModel());
+    $c->listFor(false);
+    $key = array_keys($cache->store)[0];
+    $cache->store[$key] = ['forms' => [
+        ['id' => '0f8fad5b-d9cb-469f-a165-70867728950e', 'name' => '<b>Contact</b>', 'slug' => 'contact-us', 'embedUrl' => $gfOk],
+        ['id' => '7c9e6679-7425-40de-944b-e07fc1f90ae7', 'name' => 'Evil', 'slug' => 'evil', 'embedUrl' => 'https://evil.example/f/acme/evil?embed=1'],
+    ], 'at' => time()];
+    $list = $c->listFor(false);
+    assertSame(1, count($client->calls), 'served from the cache');
+    assertSame([['id' => '0f8fad5b-d9cb-469f-a165-70867728950e', 'name' => 'Contact', 'slug' => 'contact-us', 'embedUrl' => $gfOk]], $list['forms'], 'evil link dropped, markup stripped');
+});
+
+check('general forms: a different API key does not read another key\'s cached list', function () use ($gfAnswer) {
+    $cache = new GfCache();
+    $first = new GfFakeClient('https://api.tackquote.com/v1', 'k');
+    $first->answer = $gfAnswer;
+    [$c] = gfAdmin([], [], $first, $cache, new GfModuleModel());
+    $c->listFor(false);
+    $second = new GfFakeClient('https://api.tackquote.com/v1', 'other-key');
+    $second->answer = $gfAnswer;
+    [$c2] = gfAdmin([], [], $second, $cache, new GfModuleModel(), 0, 'other-key');
+    $c2->listFor(false);
+    assertSame(1, count($second->calls), 'the second key asks TackQuote');
+    assertSame(2, count($cache->store), 'one entry per key');
 });
 
 check('general forms: a failure is worded like Test connection and not cached', function () {

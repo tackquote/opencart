@@ -276,9 +276,15 @@ check('general forms: an entry older than the TTL is a miss (4.0.2.3 File::get()
     $cache->store[$key]['at'] = time() - (GeneralForms::TTL + 1);
     $c->listFor(false);
     assertSame(2, count($client->calls), 'a 301-second-old entry asks again');
+    $cache->store[$key]['at'] = time() - GeneralForms::TTL;
+    $c->listFor(false);
+    assertSame(3, count($client->calls), 'an entry exactly TTL seconds old is a miss (the boundary)');
+    $cache->store[$key]['at'] = time() - (GeneralForms::TTL - 5);
+    $c->listFor(false);
+    assertSame(3, count($client->calls), 'an entry inside the TTL is a hit');
     $cache->store[$key]['at'] = time() + 3600;
     $c->listFor(false);
-    assertSame(3, count($client->calls), 'an entry dated in the future is a miss too');
+    assertSame(4, count($client->calls), 'an entry dated in the future is a miss too');
 });
 
 check('general forms: a tampered cached list is cleaned on a hit', function () use ($gfAnswer, $gfOk) {

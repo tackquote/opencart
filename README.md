@@ -50,7 +50,7 @@ exactly these names.
 > framing its hosted page from the TackQuote website, which runs the form, its spam check and
 > its limits, and receives the submission. Nothing a visitor types reaches OpenCart and no
 > route is added for it. The form picker reads `GET /integrations/opencart/general-forms`
-> (UNVERIFIED until the TackQuote side ships) in the admin only, kept five minutes in
+> in the admin only, kept five minutes in
 > OpenCart's cache; a save stores the link that list gave, never a posted one. The storefront
 > never asks TackQuote: it checks the saved link again on every render (https, the website
 > host that belongs to the API URL — `api.tackquote.com` gives `tackquote.com`, an API URL

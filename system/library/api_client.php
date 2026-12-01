@@ -287,8 +287,8 @@ class ApiClient
     /**
      * The seller's TackQuote General forms (1.4.0): `{forms: [{id, name, slug, embedUrl}]}`.
      *
-     * UNVERIFIED until the TackQuote side of `GET /integrations/opencart/general-forms`
-     * ships (contract from the TackQuote team). Asked only from the admin "TackQuote form"
+     * `GET /integrations/opencart/general-forms`, checked against TackQuote's live route.
+     * Asked only from the admin "TackQuote form"
      * module page, through its five-minute cache; never on a shopper's request.
      *
      * @return array{status: int, data: array, error: string|null}

@@ -28,6 +28,13 @@ namespace Opencart\System\Library\Extension\Tack;
 
 class ApiClient
 {
+    /**
+     * This extension's version, sent in the User-Agent. Bump it with install.json's
+     * "version"; tests/run.php fails when the two differ (install.json is what OpenCart
+     * records for the installed extension, and the library cannot read it at runtime).
+     */
+    public const VERSION = '1.4.0';
+
     /** @var string */
     protected string $baseUrl;
 
@@ -82,17 +89,28 @@ class ApiClient
      *
      * @return array{error: string|null, status: int, body: string}
      */
-    protected function transport(string $method, string $path, ?array $body = null, ?string $base = null): array
+    /**
+     * The headers every call sends: the API key both ways TackQuote accepts it, JSON, and
+     * the User-Agent naming this extension's version.
+     *
+     * @return list<string>
+     */
+    protected function headers(): array
     {
-        $url = ($base ?? $this->baseUrl) . $path;
-
-        $headers = [
+        return [
             'Authorization: Bearer ' . $this->apiKey,
             'X-Api-Key: ' . $this->apiKey,
             'Content-Type: application/json',
             'Accept: application/json',
-            'User-Agent: TackQuote-OpenCart/1.0.0',
+            'User-Agent: TackQuote-OpenCart/' . self::VERSION,
         ];
+    }
+
+    protected function transport(string $method, string $path, ?array $body = null, ?string $base = null): array
+    {
+        $url = ($base ?? $this->baseUrl) . $path;
+
+        $headers = $this->headers();
 
         $ch = curl_init($url);
         curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $method);

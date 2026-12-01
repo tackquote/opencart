@@ -1961,6 +1961,20 @@ check('install.json version matches the newest release note in README', function
 });
 
 // 1.4.0: TackQuote General forms (the "TackQuote form" module).
+// ------------------------------------------------------------------- User-Agent
+check('the User-Agent names the version install.json declares, not a literal', function () use ($root) {
+    $manifest = json_decode((string) file_get_contents($root . '/install.json'), true);
+    assertSame($manifest['version'] ?? null, TackApiClient::VERSION, 'ApiClient::VERSION matches install.json');
+    $client = new class ('https://api.tackquote.com/v1', 'k') extends TackApiClient {
+        public function sent(): array
+        {
+            return $this->headers();
+        }
+    };
+    assertTrue(in_array('User-Agent: TackQuote-OpenCart/' . $manifest['version'], $client->sent(), true), 'header: ' . implode(' | ', $client->sent()));
+    assertTrue(in_array('X-Api-Key: k', $client->sent(), true), 'key header kept');
+});
+
 require __DIR__ . '/general-forms-test.php';
 
 // ------------------------------------------------------------------------ result

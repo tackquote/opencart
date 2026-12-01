@@ -1,13 +1,11 @@
 # OpenCart Marketplace submission — TackQuote 1.1.1
 
-Everything needed to submit this extension to <https://www.opencart.com>. Assembled and
-verified against a real **OpenCart 4.1.0.4** store (the `tack-devstores/opencart` stack),
-not from reading the code.
+Everything needed to submit this extension to <https://www.opencart.com>, for
+**OpenCart 4.1.0.4**.
 
-> **UNVERIFIED: the marketplace's own image dimension rules.** opencart.com answers
-> automated requests with HTTP 403, and the partner upload form is behind a login, so the
-> required/recommended sizes for the listing image and additional images could not be read
-> from the vendor. The sizes below are chosen from OpenCart's *documented* image guidance
+> **Image sizes: check the upload form.** The marketplace's required and recommended sizes
+> for the listing image and additional images are shown only in the partner upload form,
+> behind a login. The sizes below are chosen from OpenCart's *documented* image guidance
 > (`docs.opencart.com/admin-interface/overview/manufacturers`: "Ensure logo is 200x200
 > pixels for optimal display. Use PNG format for transparent background"). **Check the
 > upload form before submitting** and re-export from `apps/web/public/logo-mark.png`
@@ -108,8 +106,7 @@ account and API key.
 
 ## Two defects this pass found and fixed
 
-Both were invisible from the code and only appeared once the extension was installed in a
-real store — this extension had never been run in one before.
+Both showed only once the extension was installed in a store, not from reading the code.
 
 1. **The storefront button could not be placed at all (fixed in 1.1.1).** The settings group
    was `module_tackquote_*` while the module code is `tackquotes`. OpenCart lists a

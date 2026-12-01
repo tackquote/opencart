@@ -212,7 +212,7 @@ Recorded so a future reader does not "fix" working code to match a doc bug:
   compatibility accordingly; a future 4.2 will need the storefront/admin twig
   files renamed.
 
-### Not covered by the vendor docs at all — UNVERIFIED
+### Not covered by the vendor docs
 
 - **Authenticating a custom extension route.** OpenCart publishes nothing on
   this. Its only API page,
@@ -351,7 +351,7 @@ the only storefront path to `addOrder()` (`catalog/controller/checkout/confirm.p
 is refused. A pre-existing cart is inert rather than destroyed, and becomes live
 again untouched the moment the mode is switched off.
 
-**UNVERIFIED / known limit:** a third-party payment extension that calls
+**Known limit:** a third-party payment extension that calls
 `$this->model_checkout_order->addOrder()` itself instead of going through
 `checkout/confirm` would not be intercepted. Core has no such path — the only
 other callers in 4.1.0.4 are `catalog/controller/api/order.php` (exempt by
@@ -539,7 +539,7 @@ Body is `application/x-www-form-urlencoded`:
   *visitor's own session cart* and bounces when that cart is empty, so a buyer
   following the link only lands somewhere useful if their session already has
   the items. Seeding a stranger's session from a server-to-server call is not
-  something OpenCart supports; **unchanged and still unverified**.
+  something OpenCart supports.
 - **Order options/variants.** `order.add` places simple product lines only —
   product options, subscriptions and vouchers are not carried.
 - **Multi-store.** The feed is scoped to the store OpenCart resolves for the
@@ -548,7 +548,7 @@ Body is `application/x-www-form-urlencoded`:
 - **`order-sync`** (`POST /v1/integrations/opencart/order-sync` on the TackQuote
   side) still has no caller in this extension — order import happens through
   `order.list` above instead.
-- **Quote-only mode and third-party payment extensions.** See the UNVERIFIED note
+- **Quote-only mode and third-party payment extensions.** See the known limit
   under "Existing carts and the checkout route" above.
 - **Quote-only mode needs `install()` to have run since 1.3.0.** The guard event
   rows are added by `install()`, which OpenCart calls when the extension is

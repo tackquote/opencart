@@ -107,7 +107,7 @@ exactly these names.
 > 3. **Prices come from the catalog, never the browser.** The panel posts only product ids and
 >    quantities; `Tackquotes::quoteList()` re-reads every name, model and price server-side. A
 >    request forging `unitPrice=0.01`, a SKU and a product name was stored at the real
->    2000.00 with the real SKU (verified against a live store, quote TK-2026-001076).
+>    2000.00 with the real SKU.
 >
 > Also in 1.2.0: a session-scoped submission throttle (5 per 10 minutes — the sixth request is
 > refused), a 50-line cap per quote, and four new settings covering the labels and each
@@ -561,6 +561,4 @@ Body is `application/x-www-form-urlencoded`:
   Enter in the quantity field still fires its submit handler. The POST is refused
   server-side; the stock inline handler has no `#error-warning` element, so the
   refusal is not drawn on that page. Server-side correct, cosmetically silent.
-- Not verified against a running OpenCart install. Every structural claim above
-  is cited to 4.0.2.3 source, and the PHP is syntax-checked in CI-equivalent
-  fashion (`php -l`), but there is no integration test against a live store.
+- Structural claims above are cited to the OpenCart 4.0.2.3 source.

@@ -79,17 +79,6 @@ class ApiClient
     }
 
     /**
-     * The raw cURL call and nothing else: the one seam the tests replace, so every
-     * byte after it (JSON decoding, status handling) is the shipped code.
-     *
-     * `error` is set when no HTTP answer arrived at all (DNS, refused, TLS, timeout).
-     *
-     * `$base` replaces the configured API URL (only the origin's own /health probe in
-     * checkConnection() uses it); null = the API URL.
-     *
-     * @return array{error: string|null, status: int, body: string}
-     */
-    /**
      * The headers every call sends: the API key both ways TackQuote accepts it, JSON, and
      * the User-Agent naming this extension's version.
      *
@@ -106,6 +95,17 @@ class ApiClient
         ];
     }
 
+    /**
+     * The raw cURL call and nothing else: the one seam the tests replace, so every
+     * byte after it (JSON decoding, status handling) is the shipped code.
+     *
+     * `error` is set when no HTTP answer arrived at all (DNS, refused, TLS, timeout).
+     *
+     * `$base` replaces the configured API URL (only the origin's own /health probe in
+     * checkConnection() uses it); null = the API URL.
+     *
+     * @return array{error: string|null, status: int, body: string}
+     */
     protected function transport(string $method, string $path, ?array $body = null, ?string $base = null): array
     {
         $url = ($base ?? $this->baseUrl) . $path;

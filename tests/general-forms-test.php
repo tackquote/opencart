@@ -14,6 +14,7 @@
  *   O8  save() stops answering the new module_id -> "a second Save edits the instance the first created"
  *   O9  save() reads only the URL's module_id    -> same check
  *   O10 permission checked after formList()      -> "no form list is read for a user who cannot save"
+ *   O11 formList() hit test back to is_array()   -> "a plain page load with a cold cache asks TackQuote"
  */
 
 declare(strict_types=1);
@@ -118,14 +119,16 @@ final class GfCache
     public array $store = [];
     public array $ttl = [];
 
+    /** Like core's file cache (system/library/cache/file.php): a miss is [], not null. */
     public function get(string $key)
     {
-        return $this->store[$key] ?? null;
+        return $this->store[$key] ?? [];
     }
 
+    /** Core stores JSON and decodes it as arrays; the fake does the same round trip. */
     public function set(string $key, $value, int $expire = 0): void
     {
-        $this->store[$key] = $value;
+        $this->store[$key] = json_decode((string) json_encode($value), true);
         $this->ttl[$key] = $expire;
     }
 }
@@ -228,6 +231,36 @@ check('general forms: the list is asked once, cleaned, and kept five minutes', f
     assertSame([300], array_values($cache->ttl), 'five minutes');
     $c->listFor(true);
     assertSame(2, count($client->calls), 'refresh asks again');
+});
+
+check('general forms: a plain page load with a cold cache asks TackQuote and shows the list or the error', function () use ($gfAnswer, $gfOk) {
+    $client = new GfFakeClient('https://api.tackquote.com/v1', 'k');
+    $client->answer = $gfAnswer;
+    $cache = new GfCache();
+    [$c, , $loader] = gfAdmin([], [], $client, $cache, new GfModuleModel());
+    $c->index();
+    assertSame(['GET /integrations/opencart/general-forms'], $client->calls, 'a miss ([] from the cache) asks TackQuote');
+    assertSame([['id' => '0f8fad5b-d9cb-469f-a165-70867728950e', 'name' => 'Contact us', 'slug' => 'contact-us', 'embedUrl' => $gfOk]], $loader->viewData['forms'] ?? null, 'the picker shows the list');
+    assertSame('', $loader->viewData['forms_error'] ?? null, 'no error');
+    [$c, , $loader] = gfAdmin([], [], $client, $cache, new GfModuleModel());
+    $c->index();
+    assertSame(1, count($client->calls), 'the second load is served from the cache');
+    assertSame(1, count($loader->viewData['forms'] ?? []), 'cached list shown');
+
+    $empty = new GfFakeClient('https://api.tackquote.com/v1', 'k');
+    $empty->answer = ['status' => 200, 'error' => null, 'data' => ['forms' => []]];
+    $emptyCache = new GfCache();
+    [$c] = gfAdmin([], [], $empty, $emptyCache, new GfModuleModel());
+    $c->listFor(false);
+    $c->listFor(false);
+    assertSame(1, count($empty->calls), 'an empty list from TackQuote is a valid cached answer');
+
+    $failing = new GfFakeClient('https://api.tackquote.com/v1', 'k');
+    $failing->answer = ['status' => 401, 'error' => 'Unauthorized', 'data' => []];
+    [$c, , $loader] = gfAdmin([], [], $failing, new GfCache(), new GfModuleModel());
+    $c->index();
+    assertSame(1, count($failing->calls), 'a cold load with a failing key asks too');
+    assertTrue(strpos((string) ($loader->viewData['forms_error'] ?? ''), 'TackQuote rejected this API key') === 0, 'and shows why: ' . ($loader->viewData['forms_error'] ?? ''));
 });
 
 check('general forms: a failure is worded like Test connection and not cached', function () {

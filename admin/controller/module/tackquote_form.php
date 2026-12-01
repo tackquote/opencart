@@ -204,6 +204,13 @@ class TackquoteForm extends Controller
      * The seller's General forms, kept five minutes in OpenCart's cache. A failure is not
      * cached, so Refresh really asks again.
      *
+     * The cache holds a wrapper, `{forms: [...], at: <unix time>}`, and only that shape is a
+     * hit. OpenCart's file cache answers a MISS with an empty array, not null
+     * (system/library/cache/file.php get(), `return [];` in 4.0.2.3 and 4.1.0.3), so a bare
+     * is_array() test took every miss for an empty list and never asked TackQuote. The
+     * wrapper also keeps a real empty list (a seller with no forms) a valid hit. A hit is
+     * cleaned again, so a tampered cache file cannot add a link of another shape.
+     *
      * @return array{forms: array<int, array{id: string, name: string, slug: string, embedUrl: string}>, error: string}
      */
     protected function formList(bool $force): array
@@ -212,8 +219,8 @@ class TackquoteForm extends Controller
         $key = GeneralForms::CACHE_KEY . '.' . substr(hash('sha256', $apiBase . '|' . (string) $this->config->get('module_tackquotes_api_key')), 0, 12);
         if (!$force) {
             $cached = $this->cache->get($key);
-            if (is_array($cached)) {
-                return ['forms' => $cached, 'error' => ''];
+            if (is_array($cached) && isset($cached['forms'], $cached['at']) && is_array($cached['forms']) && is_int($cached['at'])) {
+                return ['forms' => GeneralForms::cleanList(['forms' => $cached['forms']], $apiBase), 'error' => ''];
             }
         }
 
@@ -225,7 +232,7 @@ class TackquoteForm extends Controller
             return ['forms' => [], 'error' => $this->language->get('error_list_shape')];
         }
         $forms = GeneralForms::cleanList($answer['data'], $apiBase);
-        $this->cache->set($key, $forms, GeneralForms::TTL);
+        $this->cache->set($key, ['forms' => $forms, 'at' => time()], GeneralForms::TTL);
 
         return ['forms' => $forms, 'error' => ''];
     }

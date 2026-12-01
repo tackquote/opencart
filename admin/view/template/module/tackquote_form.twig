@@ -26,6 +26,7 @@
           <div class="alert alert-warning">{{ forms_error|e }}</div>
         {% endif %}
         <form id="form-tackquote-form" action="{{ save|e('html_attr') }}" method="post" data-oc-toggle="ajax">
+          <input type="hidden" name="module_id" value="{{ module_id|e('html_attr') }}" id="input-module-id">
           <div class="mb-3 row">
             <label class="col-sm-2 col-form-label" for="input-name">{{ entry_name|e }}</label>
             <div class="col-sm-10">

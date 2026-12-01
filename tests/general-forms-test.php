@@ -11,6 +11,9 @@
  *   O5  save() drops the encoded-length check   -> "a name whose ENCODED text passes 64 is refused"
  *   O6  index() loads any module_id             -> "index() shows only this module's instances"
  *   O7  index() stops decoding the stored name  -> "index() decodes the stored name once"
+ *   O8  save() stops answering the new module_id -> "a second Save edits the instance the first created"
+ *   O9  save() reads only the URL's module_id    -> same check
+ *   O10 permission checked after formList()      -> "no form list is read for a user who cannot save"
  */
 
 declare(strict_types=1);
@@ -263,8 +266,37 @@ check('general forms: a save refuses a form id the list does not hold, and a use
     [$c, $response] = gfAdmin([], ['name' => 'Contact block', 'form_id' => '7c9e6679-7425-40de-944b-e07fc1f90ae7'], $client, new GfCache(), $modules);
     $c->save();
     $json = json_decode($response->output, true);
-    assertTrue(isset($json['error']['warning'], $json['error']['form_id']), 'errors: ' . $response->output);
+    assertTrue(isset($json['error']['warning']), 'permission refused: ' . $response->output);
+    assertSame([], $client->calls, 'no form list is read for a user who cannot save');
     assertSame([], $modules->added, 'nothing written');
+    [$c, $response] = gfAdmin(['modify:extension/tack/module/tackquote_form'], ['name' => 'Contact block', 'form_id' => '7c9e6679-7425-40de-944b-e07fc1f90ae7'], $client, new GfCache(), $modules);
+    $c->save();
+    $json = json_decode($response->output, true);
+    assertTrue(isset($json['error']['form_id']) && !isset($json['error']['warning']), 'unknown form refused: ' . $response->output);
+    assertSame([], $modules->added, 'nothing written for an unknown form');
+});
+
+check('general forms: a second Save edits the instance the first created (module_id round trip)', function () use ($gfAnswer, $root) {
+    $client = new GfFakeClient('https://api.tackquote.com/v1', 'k');
+    $client->answer = $gfAnswer;
+    $modules = new GfModuleModel();
+    $post = ['name' => 'Contact block', 'form_id' => '0f8fad5b-d9cb-469f-a165-70867728950e', 'status' => '1', 'module_id' => '0'];
+    [$c, $response] = gfAdmin(['modify:extension/tack/module/tackquote_form'], $post, $client, new GfCache(), $modules);
+    $c->save();
+    $json = json_decode($response->output, true);
+    assertSame(1, $json['module_id'] ?? null, 'the new id is answered: ' . $response->output);
+    assertSame(1, count($modules->added), 'one instance added');
+    // What core's admin common.js does with that answer: writes it into the module_id field.
+    $modules->codes['tack.tackquote_form'] = [1];
+    $modules->modules[1] = $modules->added[0][1];
+    $post['module_id'] = (string) $json['module_id'];
+    [$c, $response] = gfAdmin(['modify:extension/tack/module/tackquote_form'], $post, $client, new GfCache(), $modules);
+    $c->save();
+    assertSame(1, count($modules->added), 'the second Save adds nothing');
+    assertSame(1, $modules->edited[0][0] ?? null, 'the second Save edits the instance the first created');
+    assertTrue(!isset(json_decode($response->output, true)['module_id']), 'an edit answers no new id');
+    $twig = (string) file_get_contents($root . '/admin/view/template/module/tackquote_form.twig');
+    assertTrue(1 === preg_match('/<input type="hidden" name="module_id" value="\{\{ module_id\|e\(\'html_attr\'\) \}\}"/', $twig), 'the form posts module_id back');
 });
 
 // --- storefront ----------------------------------------------------------------

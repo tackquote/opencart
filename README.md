@@ -60,7 +60,8 @@ exactly these names.
 > referrer, and grows with the form through a listener that accepts only its own iframe and
 > TackQuote's origin, type `tackquote:form-height`, a finite height clamped to 100 to 10,000 px.
 > The multi-instance module contract (`setting/module` `addModule`/`editModule`/`getModule`)
-> is read from core's HTML Content module and is UNVERIFIED in a running admin.
+> follows core's HTML Content module, including the hidden `module_id` field that makes a
+> second Save edit the instance the first one created.
 
 > **New in 1.3.2 — Test connection no longer reports a wrong API key as connected.**
 > The button calls `GET /integrations/opencart/ping`, which TackQuote authenticates

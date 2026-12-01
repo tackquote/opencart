@@ -13,7 +13,7 @@
  * posted one. The storefront (catalog side) checks that link again on every render.
  *
  * Multi-instance contract (UNVERIFIED in a running 4.0.x/4.1.x admin; read from core's own
- * extension/opencart/module/html controller): `model_setting_module->addModule(
+ * extension/opencart/module/html controller and template, tags 4.0.2.3 and 4.1.0.3): `model_setting_module->addModule(
  * 'tack.tackquote_form', $data)` returns the new module_id, `editModule($id, $data)` and
  * `getModule($id)` read and write the same array, and the storefront layout calls the
  * catalog controller with that array when its `status` is set.
@@ -75,6 +75,9 @@ class TackquoteForm extends Controller
         $data['name'] = html_entity_decode((string) ($module['name'] ?? ''), ENT_QUOTES, 'UTF-8');
         $data['form_id'] = (string) ($module['form_id'] ?? '');
         $data['status'] = (int) ($module['status'] ?? 1);
+        // Posted back by the form, as core's HTML Content module does, so a second Save after
+        // the first one created the instance edits it instead of adding another (save()).
+        $data['module_id'] = $moduleId;
 
         $list = $this->formList((bool) ($this->request->get['refresh'] ?? false));
         $data['forms'] = $list['forms'];
@@ -102,7 +105,12 @@ class TackquoteForm extends Controller
         $json = [];
 
         if (!$this->user->hasPermission('modify', self::PERMISSION)) {
+            // Refused before anything else runs: no form list is read for a user who cannot save.
             $json['error']['warning'] = $this->language->get('error_permission');
+            $this->response->addHeader('Content-Type: application/json');
+            $this->response->setOutput(json_encode($json));
+
+            return;
         }
 
         // OpenCart's Request HTML-encodes every POST value, and core stores it ENCODED: the
@@ -133,7 +141,13 @@ class TackquoteForm extends Controller
         }
 
         // Editing: only an instance of THIS module (its settings hold form_id and embed_url).
-        $moduleId = (int) ($this->request->get['module_id'] ?? 0);
+        // The form posts `module_id` back, as core's HTML Content module does: 0 on a new
+        // instance until the first save answers the new id, which core's admin common.js
+        // writes into the field of that name. The save URL's own module_id is the fallback.
+        $moduleId = (int) ($this->request->post['module_id'] ?? 0);
+        if ($moduleId === 0) {
+            $moduleId = (int) ($this->request->get['module_id'] ?? 0);
+        }
         // An instance of this module's code may be saved again even when its form was lost
         // (that save is the repair); any other module's instance is refused.
         if ($moduleId && $this->instanceState($moduleId) === self::INSTANCE_FOREIGN) {
@@ -152,7 +166,9 @@ class TackquoteForm extends Controller
             if ($moduleId) {
                 $this->model_setting_module->editModule($moduleId, $values);
             } else {
-                $this->model_setting_module->addModule(self::CODE, $values);
+                // The new id goes back in the JSON so the page's hidden module_id field holds
+                // it: a second Save then edits this instance instead of adding another.
+                $json['module_id'] = (int) $this->model_setting_module->addModule(self::CODE, $values);
             }
             $json['success'] = $this->language->get('text_success');
         }

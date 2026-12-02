@@ -41,6 +41,7 @@ if (!defined('DB_PREFIX')) {
 require __DIR__ . '/opencart-stubs.php';
 require $root . '/system/library/api_client.php';
 require $root . '/system/library/api_guard.php';
+require $root . '/system/library/general_forms.php';
 require $root . '/admin/controller/module/tackquotes.php';
 require $root . '/catalog/controller/module/tackquotes.php';
 require $root . '/catalog/controller/api/product.php';
@@ -1679,6 +1680,7 @@ check('uninstall() removes the guard rows too', function () {
 
     (new Tackquotes($registry))->uninstall();
 
+    // Without a cache in the registry (as here) uninstall still completes.
     assertTrue(in_array('tackquotes_guard_cart_add', $events->deleted, true),
         'a left-behind row keeps calling a controller the Extension Installer has just '
             . 'deleted — a fatal error on every add-to-cart');

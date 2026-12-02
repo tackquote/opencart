@@ -83,6 +83,10 @@ check('general forms: the listener checks origin, source, type, a finite number,
         assertTrue(strpos($v['listener'], $needle) !== false, 'listener lacks ' . $needle);
     }
     assertTrue(strpos($v['listener'], '</') === false, 'listener can end its script element');
+    // The inline min-height (640 px) is only for before the form reports its height: the
+    // first valid message lifts it, so a short form or the sent state can shrink below it.
+    $reset = strpos($v['listener'], 'f.style.minHeight="0";f.style.height=Math.min(10000,Math.max(100,');
+    assertTrue($reset !== false && $reset > strpos($v['listener'], 'typeof h!=="number"||!isFinite(h)'), 'the first height message lifts the min-height');
 });
 
 check('general forms: the template carries the contract iframe and escapes every value', function () use ($root) {
@@ -125,6 +129,16 @@ final class GfCache
     public function get(string $key)
     {
         return $this->store[$key] ?? [];
+    }
+
+    /** Like core's File::delete(): removes `<key>` and every `<key>.<suffix>` entry. */
+    public function delete(string $key): void
+    {
+        foreach (array_keys($this->store) as $k) {
+            if ($k === $key || strpos($k, $key . '.') === 0) {
+                unset($this->store[$k], $this->ttl[$k]);
+            }
+        }
     }
 
     /** Core stores JSON and decodes it as arrays; the fake does the same round trip. */
@@ -315,6 +329,22 @@ check('general forms: a different API key does not read another key\'s cached li
     $c2->listFor(false);
     assertSame(1, count($second->calls), 'the second key asks TackQuote');
     assertSame(2, count($cache->store), 'one entry per key');
+});
+
+check('general forms: uninstall removes the kept form lists of every key, and nothing else', function () use ($gfAnswer) {
+    $cache = new GfCache();
+    $cache->set('product.7', ['x' => 1]);
+    foreach (['k', 'other-key'] as $apiKey) {
+        $client = new GfFakeClient('https://api.tackquote.com/v1', $apiKey);
+        $client->answer = $gfAnswer;
+        [$c] = gfAdmin([], [], $client, $cache, new GfModuleModel(), 0, $apiKey);
+        $c->listFor(false);
+    }
+    assertSame(3, count($cache->store), 'two lists and an unrelated entry');
+    [$c] = gfAdmin(['modify:extension/tack/module/tackquote_form'], [], new GfFakeClient('https://api.tackquote.com/v1', 'k'), $cache, new GfModuleModel());
+    $c->uninstall();
+    assertSame(['product.7'], array_keys($cache->store), 'only the unrelated entry is left');
+    GeneralForms::clearCache(null, 'https://api.tackquote.com/v1', 'k');
 });
 
 check('general forms: a failure is worded like Test connection and not cached', function () {

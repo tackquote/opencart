@@ -178,6 +178,19 @@ class TackquoteForm extends Controller
     }
 
     /**
+     * Extensions > Modules > TackQuote form > uninstall: removes the kept form lists from
+     * OpenCart's cache (GeneralForms::clearCache()).
+     */
+    public function uninstall(): void
+    {
+        GeneralForms::clearCache(
+            $this->cache,
+            (string) ($this->config->get('module_tackquotes_api_url') ?: 'https://api.tackquote.com/v1'),
+            (string) $this->config->get('module_tackquotes_api_key')
+        );
+    }
+
+    /**
      * What a module_id is to this module: INSTANCE_FOREIGN unless its id is among
      * getModulesByCode(CODE); INSTANCE_INCOMPLETE when it is ours but its settings lack
      * form_id or embed_url (saving it again repairs it); else INSTANCE_OWN. Used by index()
@@ -219,7 +232,7 @@ class TackquoteForm extends Controller
     protected function formList(bool $force): array
     {
         $apiBase = (string) ($this->config->get('module_tackquotes_api_url') ?: 'https://api.tackquote.com/v1');
-        $key = GeneralForms::CACHE_KEY . '.' . substr(hash('sha256', $apiBase . '|' . (string) $this->config->get('module_tackquotes_api_key')), 0, 12);
+        $key = GeneralForms::cacheKey($apiBase, (string) $this->config->get('module_tackquotes_api_key'));
         if (!$force) {
             $cached = $this->cache->get($key);
             $now = time();

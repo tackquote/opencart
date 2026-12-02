@@ -30,6 +30,7 @@ namespace Opencart\Admin\Controller\Extension\Tack\Module;
 
 use Opencart\System\Engine\Controller;
 use Opencart\System\Library\Extension\Tack\ApiClient;
+use Opencart\System\Library\Extension\Tack\GeneralForms;
 use Opencart\System\Library\Extension\Tack\QuoteOnly;
 
 class Tackquotes extends Controller
@@ -270,6 +271,13 @@ class Tackquotes extends Controller
 
     public function uninstall(): void
     {
+        // The TackQuote form module's kept form lists, read before the settings that key them go.
+        GeneralForms::clearCache(
+            $this->registry->get('cache'),
+            (string) ($this->config->get('module_tackquotes_api_url') ?: 'https://api.tackquote.com/v1'),
+            (string) $this->config->get('module_tackquotes_api_key')
+        );
+
         $this->load->model('setting/setting');
         $this->model_setting_setting->deleteSetting('module_tackquotes');
 

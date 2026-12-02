@@ -159,6 +159,32 @@ class GeneralForms
     }
 
     /**
+     * The cache key of one API URL + key's form list: CACHE_KEY plus a hash of both, so
+     * changing either asks TackQuote again.
+     */
+    public static function cacheKey(string $apiBase, string $apiKey): string
+    {
+        return self::CACHE_KEY . '.' . substr(hash('sha256', $apiBase . '|' . $apiKey), 0, 12);
+    }
+
+    /**
+     * Removes the kept form lists (uninstall). OpenCart's file cache deletes by prefix
+     * (File::delete() globs `cache.<key>.*`, 4.0.2.3 and 4.1.0.3), so CACHE_KEY removes the
+     * list of every API URL + key this store used; the exact current key is deleted too, for
+     * an adapter that deletes one key only. A missing cache is a no-op.
+     *
+     * @param object|null $cache OpenCart's cache library
+     */
+    public static function clearCache($cache, string $apiBase, string $apiKey): void
+    {
+        if (!is_object($cache) || !method_exists($cache, 'delete')) {
+            return;
+        }
+        $cache->delete(self::CACHE_KEY);
+        $cache->delete(self::cacheKey($apiBase, $apiKey));
+    }
+
+    /**
      * Template variables for one form: the iframe's attributes and its height listener.
      * Every value the listener holds is JSON-encoded with HTML-significant characters
      * escaped, so it cannot end its own `<script>` element.
@@ -177,7 +203,7 @@ class GeneralForms
             . 'window.addEventListener("message",function(e){if(e.origin!==o||e.source!==f.contentWindow){return;}'
             . 'var d=e.data;if(!d||typeof d!=="object"||d.type!==%3$s){return;}var h=d.height;'
             . 'if(typeof h!=="number"||!isFinite(h)){return;}'
-            . 'f.style.height=Math.min(%5$d,Math.max(%4$d,Math.ceil(h)))+"px";});})();',
+            . 'f.style.minHeight="0";f.style.height=Math.min(%5$d,Math.max(%4$d,Math.ceil(h)))+"px";});})();',
             json_encode($id, $flags),
             json_encode($origin, $flags),
             json_encode(self::HEIGHT_MESSAGE, $flags),

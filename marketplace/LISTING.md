@@ -1,17 +1,15 @@
-# OpenCart Marketplace submission — TackQuote 1.1.1
+# OpenCart Marketplace submission — TackQuote 1.4.0
 
-Everything needed to submit this extension to <https://www.opencart.com>. Assembled and
-verified against a real **OpenCart 4.1.0.4** store (the `tack-devstores/opencart` stack),
-not from reading the code.
+Everything needed to submit this extension to <https://www.opencart.com>, for
+**OpenCart 4.1.0.4**.
 
-> **UNVERIFIED: the marketplace's own image dimension rules.** opencart.com answers
-> automated requests with HTTP 403, and the partner upload form is behind a login, so the
-> required/recommended sizes for the listing image and additional images could not be read
-> from the vendor. The sizes below are chosen from OpenCart's *documented* image guidance
+> **Image sizes: check the upload form.** The marketplace's required and recommended sizes
+> for the listing image and additional images are shown only in the partner upload form,
+> behind a login. The sizes below are chosen from OpenCart's *documented* image guidance
 > (`docs.opencart.com/admin-interface/overview/manufacturers`: "Ensure logo is 200x200
 > pixels for optimal display. Use PNG format for transparent background"). **Check the
-> upload form before submitting** and re-export from `apps/web/public/logo-mark.png`
-> (493×493, transparent) if it asks for something else.
+> upload form before submitting** and re-export from the 493×493 transparent TackQuote
+> brand mark if it asks for something else.
 
 ## Files in this bundle
 
@@ -23,7 +21,7 @@ not from reading the code.
 | `screenshot-02-category-tiles.png` | Category listing — an add-to-quote button on every product tile, and the floating quote launcher. |
 | `screenshot-03-quote-list.png` | The quote list: three products collected across pages, editable quantities. |
 | `screenshot-04-form-details.png` | Step 2 of the request form — email, name, company, phone, note. |
-| `screenshot-05-quote-sent.png` | Step 3 — the quote reference returned by TackQuote (TK-2026-001075). |
+| `screenshot-05-quote-sent.png` | Step 3 — the quote reference returned by TackQuote. |
 | `screenshot-06-admin-settings.png` | Admin settings: connection, labels, and each placement toggle. |
 
 ## Listing copy
@@ -86,8 +84,8 @@ account and API key.
   files extracted into `extension/tack/`, no manual file copying.
 * Module registered as `oc_extension (tack, module, tackquotes)`, layout row
   `tack.tackquotes @ content_bottom` on the Product layout.
-* **Two real quotes created from the storefront**: `TK-2026-001073` (Canon EOS 5D, 12 ×
-  $100.00 = $1,200.00) and `TK-2026-001074` (MacBook, 25 × $500.00 = $12,500.00). Both
+* **Two quotes created from the storefront**: Canon EOS 5D, 12 × $100.00 = $1,200.00, and
+  MacBook, 25 × $500.00 = $12,500.00. Both
   landed as `draft`, denominated **USD** from the store's own currency, with the product
   name and OpenCart model carried through as name/SKU.
 * **Test connection** verified to make a real call, not a config check:
@@ -101,15 +99,14 @@ account and API key.
 | buttons beside Add to Cart (view event, no theme edits) | rendered HTML: controls on the Add to Cart line, description tabs below |
 | add-to-quote on every category tile | 5 tiles each gained a button; product pages gained none |
 | multi-product quote list, separate from the cart | 3 products collected across pages, quantities 25/10/1 |
-| one quote holding many lines | **TK-2026-001075** — 3 lines, $46,000.00, USD |
+| one quote holding many lines | 3 lines, $46,000.00, USD |
 | prices re-resolved server-side | tile items had no client-side SKU yet stored `Product 17/18/19`; displayed incl-tax prices stored as ex-tax catalog prices |
-| price tampering refused | a request forging `unitPrice=0.01`, SKU and name stored 2000.00 with the real values (**TK-2026-001076**) |
+| price tampering refused | a request forging `unitPrice=0.01`, SKU and name stored 2000.00 with the real values |
 | submission throttle | 5 requests succeeded on one session, the 6th was refused |
 
 ## Two defects this pass found and fixed
 
-Both were invisible from the code and only appeared once the extension was installed in a
-real store — this extension had never been run in one before.
+Both showed only once the extension was installed in a store, not from reading the code.
 
 1. **The storefront button could not be placed at all (fixed in 1.1.1).** The settings group
    was `module_tackquote_*` while the module code is `tackquotes`. OpenCart lists a

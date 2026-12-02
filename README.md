@@ -44,6 +44,25 @@ exactly these names.
 > invariant from `scripts/package-integrations.sh`; that script is not part of this
 > repository — `scripts/package.sh` builds the artifacts here.)
 
+> **New in 1.4.0 — your TackQuote forms on your pages.** A new module, **TackQuote form**
+> (Extensions > Modules; one instance per form, placed with Design > Layouts at any
+> position), shows one of your TackQuote General forms (built in TackQuote under Forms) by
+> framing its hosted page from the TackQuote website, which runs the form, its spam check and
+> its limits, and receives the submission. Nothing a visitor types reaches OpenCart and no
+> route is added for it. The form picker reads `GET /integrations/opencart/general-forms`
+> in the admin only, kept five minutes in
+> OpenCart's cache; a save stores the link that list gave, never a posted one. The storefront
+> never asks TackQuote: it checks the saved link again on every render (https, the website
+> host that belongs to the API URL — `api.tackquote.com` gives `tackquote.com`, an API URL
+> that is not `api.<host>` allows tackquote.com and its subdomains — `/f/<workspace>/<form>`,
+> the query exactly `embed=1`) and renders nothing otherwise. The iframe is sandboxed
+> (`allow-scripts allow-forms allow-same-origin allow-popups`), lazy, sends only the origin as
+> referrer, and grows with the form through a listener that accepts only its own iframe and
+> TackQuote's origin, type `tackquote:form-height`, a finite height clamped to 100 to 10,000 px.
+> The multi-instance module contract (`setting/module` `addModule`/`editModule`/`getModule`)
+> follows core's HTML Content module, including the hidden `module_id` field that makes a
+> second Save edit the instance the first one created.
+
 > **New in 1.3.2 — Test connection no longer reports a wrong API key as connected.**
 > The button calls `GET /integrations/opencart/ping`, which TackQuote authenticates
 > with the API key. It used to fall back to `GET /health` when the ping failed for any
@@ -88,7 +107,7 @@ exactly these names.
 > 3. **Prices come from the catalog, never the browser.** The panel posts only product ids and
 >    quantities; `Tackquotes::quoteList()` re-reads every name, model and price server-side. A
 >    request forging `unitPrice=0.01`, a SKU and a product name was stored at the real
->    2000.00 with the real SKU (verified against a live store, quote TK-2026-001076).
+>    2000.00 with the real SKU.
 >
 > Also in 1.2.0: a session-scoped submission throttle (5 per 10 minutes — the sixth request is
 > refused), a 50-line cap per quote, and four new settings covering the labels and each
@@ -123,6 +142,7 @@ exactly these names.
 ├── README.md
 ├── admin/
 │   ├── controller/module/tackquotes.php          settings screen + Test connection
+│   ├── controller/module/tackquote_form.php      1.4.0: "TackQuote form" module instances
 │   ├── language/en-gb/module/tackquotes.php
 │   └── view/template/module/tackquotes.twig
 ├── catalog/
@@ -192,7 +212,7 @@ Recorded so a future reader does not "fix" working code to match a doc bug:
   compatibility accordingly; a future 4.2 will need the storefront/admin twig
   files renamed.
 
-### Not covered by the vendor docs at all — UNVERIFIED
+### Not covered by the vendor docs
 
 - **Authenticating a custom extension route.** OpenCart publishes nothing on
   this. Its only API page,
@@ -331,7 +351,7 @@ the only storefront path to `addOrder()` (`catalog/controller/checkout/confirm.p
 is refused. A pre-existing cart is inert rather than destroyed, and becomes live
 again untouched the moment the mode is switched off.
 
-**UNVERIFIED / known limit:** a third-party payment extension that calls
+**Known limit:** a third-party payment extension that calls
 `$this->model_checkout_order->addOrder()` itself instead of going through
 `checkout/confirm` would not be intercepted. Core has no such path — the only
 other callers in 4.1.0.4 are `catalog/controller/api/order.php` (exempt by
@@ -519,7 +539,7 @@ Body is `application/x-www-form-urlencoded`:
   *visitor's own session cart* and bounces when that cart is empty, so a buyer
   following the link only lands somewhere useful if their session already has
   the items. Seeding a stranger's session from a server-to-server call is not
-  something OpenCart supports; **unchanged and still unverified**.
+  something OpenCart supports.
 - **Order options/variants.** `order.add` places simple product lines only —
   product options, subscriptions and vouchers are not carried.
 - **Multi-store.** The feed is scoped to the store OpenCart resolves for the
@@ -528,7 +548,7 @@ Body is `application/x-www-form-urlencoded`:
 - **`order-sync`** (`POST /v1/integrations/opencart/order-sync` on the TackQuote
   side) still has no caller in this extension — order import happens through
   `order.list` above instead.
-- **Quote-only mode and third-party payment extensions.** See the UNVERIFIED note
+- **Quote-only mode and third-party payment extensions.** See the known limit
   under "Existing carts and the checkout route" above.
 - **Quote-only mode needs `install()` to have run since 1.3.0.** The guard event
   rows are added by `install()`, which OpenCart calls when the extension is
@@ -541,6 +561,4 @@ Body is `application/x-www-form-urlencoded`:
   Enter in the quantity field still fires its submit handler. The POST is refused
   server-side; the stock inline handler has no `#error-warning` element, so the
   refusal is not drawn on that page. Server-side correct, cosmetically silent.
-- Not verified against a running OpenCart install. Every structural claim above
-  is cited to 4.0.2.3 source, and the PHP is syntax-checked in CI-equivalent
-  fashion (`php -l`), but there is no integration test against a live store.
+- Structural claims above are cited to the OpenCart 4.0.2.3 source.

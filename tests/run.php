@@ -41,6 +41,7 @@ if (!defined('DB_PREFIX')) {
 require __DIR__ . '/opencart-stubs.php';
 require $root . '/system/library/api_client.php';
 require $root . '/system/library/api_guard.php';
+require $root . '/system/library/general_forms.php';
 require $root . '/admin/controller/module/tackquotes.php';
 require $root . '/catalog/controller/module/tackquotes.php';
 require $root . '/catalog/controller/api/product.php';
@@ -1679,6 +1680,7 @@ check('uninstall() removes the guard rows too', function () {
 
     (new Tackquotes($registry))->uninstall();
 
+    // Without a cache in the registry (as here) uninstall still completes.
     assertTrue(in_array('tackquotes_guard_cart_add', $events->deleted, true),
         'a left-behind row keeps calling a controller the Extension Installer has just '
             . 'deleted — a fatal error on every add-to-cart');
@@ -1959,6 +1961,23 @@ check('install.json version matches the newest release note in README', function
     assertSame($newest, (string) $manifest['version'],
         'install.json says ' . $manifest['version'] . ' but the newest "New in" note in README is ' . $newest);
 });
+
+// 1.4.0: TackQuote General forms (the "TackQuote form" module).
+// ------------------------------------------------------------------- User-Agent
+check('the User-Agent names the version install.json declares, not a literal', function () use ($root) {
+    $manifest = json_decode((string) file_get_contents($root . '/install.json'), true);
+    assertSame($manifest['version'] ?? null, TackApiClient::VERSION, 'ApiClient::VERSION matches install.json');
+    $client = new class ('https://api.tackquote.com/v1', 'k') extends TackApiClient {
+        public function sent(): array
+        {
+            return $this->headers();
+        }
+    };
+    assertTrue(in_array('User-Agent: TackQuote-OpenCart/' . $manifest['version'], $client->sent(), true), 'header: ' . implode(' | ', $client->sent()));
+    assertTrue(in_array('X-Api-Key: k', $client->sent(), true), 'key header kept');
+});
+
+require __DIR__ . '/general-forms-test.php';
 
 // ------------------------------------------------------------------------ result
 

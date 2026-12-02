@@ -1,0 +1,15 @@
+{# One TackQuote General form (1.4.0), framed from the TackQuote website, which submits it.
+   Every value is checked in GeneralForms (validateEmbedUrl() + frameVariables()); the
+   listener is built there from JSON-encoded values with HTML-significant characters escaped,
+   so it is the one value printed raw. Escaped explicitly: OpenCart's Twig may not autoescape. #}
+<div class="tackquote-general-form-wrap">
+  <iframe src="{{ tq_form.embed_url|e('html_attr') }}"
+          id="{{ tq_form.frame_id|e('html_attr') }}"
+          title="{{ tq_form.title|e('html_attr') }}"
+          class="tackquote-general-form"
+          style="width:100%;border:0;min-height:{{ tq_form.min_height|number_format(0, '', '') }}px"
+          loading="lazy"
+          referrerpolicy="strict-origin-when-cross-origin"
+          sandbox="allow-scripts allow-forms allow-same-origin allow-popups"></iframe>
+  <script>{{ tq_form.listener|raw }}</script>
+</div>

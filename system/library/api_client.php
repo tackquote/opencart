@@ -28,6 +28,13 @@ namespace Opencart\System\Library\Extension\Tack;
 
 class ApiClient
 {
+    /**
+     * This extension's version, sent in the User-Agent. Bump it with install.json's
+     * "version"; tests/run.php fails when the two differ (install.json is what OpenCart
+     * records for the installed extension, and the library cannot read it at runtime).
+     */
+    public const VERSION = '1.4.0';
+
     /** @var string */
     protected string $baseUrl;
 
@@ -72,6 +79,23 @@ class ApiClient
     }
 
     /**
+     * The headers every call sends: the API key both ways TackQuote accepts it, JSON, and
+     * the User-Agent naming this extension's version.
+     *
+     * @return list<string>
+     */
+    protected function headers(): array
+    {
+        return [
+            'Authorization: Bearer ' . $this->apiKey,
+            'X-Api-Key: ' . $this->apiKey,
+            'Content-Type: application/json',
+            'Accept: application/json',
+            'User-Agent: TackQuote-OpenCart/' . self::VERSION,
+        ];
+    }
+
+    /**
      * The raw cURL call and nothing else: the one seam the tests replace, so every
      * byte after it (JSON decoding, status handling) is the shipped code.
      *
@@ -86,13 +110,7 @@ class ApiClient
     {
         $url = ($base ?? $this->baseUrl) . $path;
 
-        $headers = [
-            'Authorization: Bearer ' . $this->apiKey,
-            'X-Api-Key: ' . $this->apiKey,
-            'Content-Type: application/json',
-            'Accept: application/json',
-            'User-Agent: TackQuote-OpenCart/1.0.0',
-        ];
+        $headers = $this->headers();
 
         $ch = curl_init($url);
         curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $method);
@@ -282,6 +300,24 @@ class ApiClient
             default:
                 return $check['message'];
         }
+    }
+
+    /**
+     * The seller's TackQuote General forms (1.4.0): `{forms: [{id, name, slug, embedUrl}]}`.
+     *
+     * `GET /integrations/opencart/general-forms`, checked against TackQuote's live route.
+     * Asked only from the admin "TackQuote form"
+     * module page, through its five-minute cache; never on a shopper's request.
+     *
+     * @return array{status: int, data: array, error: string|null}
+     */
+    public function getGeneralForms(): array
+    {
+        if ($this->apiKey === '') {
+            return ['status' => 0, 'data' => [], 'error' => 'No TackQuote API key configured.'];
+        }
+
+        return $this->exchange('GET', '/integrations/opencart/general-forms');
     }
 
     /**

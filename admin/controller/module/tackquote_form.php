@@ -184,7 +184,7 @@ class TackquoteForm extends Controller
     public function uninstall(): void
     {
         GeneralForms::clearCache(
-            $this->cache,
+            $this->registry->get('cache'),
             (string) ($this->config->get('module_tackquotes_api_url') ?: 'https://api.tackquote.com/v1'),
             (string) $this->config->get('module_tackquotes_api_key')
         );

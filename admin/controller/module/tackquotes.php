@@ -30,6 +30,7 @@ namespace Opencart\Admin\Controller\Extension\Tack\Module;
 
 use Opencart\System\Engine\Controller;
 use Opencart\System\Library\Extension\Tack\ApiClient;
+use Opencart\System\Library\Extension\Tack\Connect;
 use Opencart\System\Library\Extension\Tack\GeneralForms;
 use Opencart\System\Library\Extension\Tack\QuoteOnly;
 
@@ -226,6 +227,186 @@ class Tackquotes extends Controller
 
         $this->response->addHeader('Content-Type: application/json');
         $this->response->setOutput((string) json_encode($json));
+    }
+
+    /**
+     * "Connect with TackQuote", step 1 (1.5.0). Route: extension/tack/module/tackquotes.connect
+     *
+     * POST with the admin user_token (OpenCart's startup/login refuses an admin route
+     * without it, which is this action's CSRF check) and `modify` permission, like save()
+     * and test(). Asks TackQuote, server to server, to open a connect request for this
+     * store, keeps the PKCE verifier and the state's hash in THIS admin session, and
+     * answers `{redirect}` for the page script to follow, or `{error}`.
+     *
+     * The store is HTTP_CATALOG and the admin HTTP_SERVER (admin/config.php, written by
+     * install/cli_install.php as `<server>` and `<server>admin/`); the return page
+     * carries the admin folder and this session's user_token (see Connect.php).
+     */
+    public function connect(): void
+    {
+        $this->load->language('extension/tack/module/tackquotes');
+
+        $json = [];
+        if (!$this->user->hasPermission('modify', self::PERMISSION)) {
+            $json['error'] = $this->language->get('error_permission');
+        } else {
+            $session = &$this->session->data;
+            $result = $this->connectFlow()->start($session, [
+                'siteUrl' => HTTP_CATALOG,
+                'adminUrl' => HTTP_SERVER,
+                'userToken' => (string) ($this->session->data['user_token'] ?? ''),
+                'siteName' => (string) $this->config->get('config_name'),
+                'platformVersion' => defined('VERSION') ? (string) VERSION : '',
+                'locale' => (string) $this->config->get('config_language'),
+            ]);
+            if (isset($result['redirect'])) {
+                $json['redirect'] = $result['redirect'];
+            } else {
+                $json['error'] = $this->connectMessage($result['result'], (string) ($result['detail'] ?? ''));
+            }
+        }
+
+        $this->response->addHeader('Content-Type: application/json');
+        $this->response->addHeader('Cache-Control: no-store');
+        $this->response->setOutput((string) json_encode($json));
+    }
+
+    /**
+     * "Connect with TackQuote", step 4. Route: extension/tack/module/tackquotes.callback
+     *
+     * Reached from the static return page (catalog/view/connect/return.html) with the
+     * admin user_token, `code` (or `error`) and `state`. The pending connect of THIS
+     * session is taken once and checked before anything else; a valid code is exchanged
+     * for the API key, which is saved exactly where a pasted key is. Always ends in a
+     * redirect to the settings page, with the outcome as a one-time notice.
+     */
+    public function callback(): void
+    {
+        $this->load->language('extension/tack/module/tackquotes');
+
+        if (!$this->user->hasPermission('modify', self::PERMISSION)) {
+            $notice = ['type' => 'danger', 'text' => $this->language->get('error_permission')];
+        } else {
+            $session = &$this->session->data;
+            $query = [
+                'code' => $this->request->get['code'] ?? null,
+                'state' => $this->request->get['state'] ?? null,
+                'error' => $this->request->get['error'] ?? null,
+            ];
+            $result = $this->connectFlow()->finish($session, $query, HTTP_CATALOG);
+            if (isset($result['apiKey'])) {
+                $this->saveApiKey($result['apiKey']);
+            }
+            $notice = [
+                'type' => $this->connectNoticeType($result['result']),
+                'text' => $this->connectMessage(
+                    $result['result'],
+                    (string) ($result['detail'] ?? ''),
+                    (string) ($result['workspace'] ?? '')
+                ),
+            ];
+        }
+
+        $this->session->data['tackquote_connect_notice'] = $notice;
+        $this->response->redirect($this->url->link(
+            'extension/tack/module/tackquotes',
+            'user_token=' . $this->session->data['user_token'],
+            true
+        ));
+    }
+
+    /**
+     * Disconnect. Route: extension/tack/module/tackquotes.disconnect (POST, JSON).
+     *
+     * Revokes the saved key in TackQuote when Connect issued it (TackQuote's ping says
+     * `connectedVia: connect` and lists `plugin_key_revoke`), then removes it from this
+     * store whatever TackQuote answered. A pasted key is only removed here: it may be in
+     * use elsewhere, so the message says where to revoke it. Refused while quote-only
+     * mode is on, because a store with no key renders no quote button and quote-only
+     * refuses the cart: the storefront would have no way to buy or ask.
+     */
+    public function disconnect(): void
+    {
+        $this->load->language('extension/tack/module/tackquotes');
+
+        $json = [];
+        $apiKey = (string) $this->config->get('module_tackquotes_api_key');
+        if (!$this->user->hasPermission('modify', self::PERMISSION)) {
+            $json['error'] = $this->language->get('error_permission');
+        } elseif ($apiKey === '') {
+            $json['warning'] = $this->language->get('text_disconnect_nothing');
+        } elseif ((int) $this->config->get('module_tackquotes_quote_only') === 1) {
+            $json['error'] = $this->language->get('error_disconnect_quote_only');
+        } else {
+            $outcome = $this->connectFlow()->revokeIfConnected($apiKey);
+            $this->saveApiKey('');
+            if ($outcome === 'revoked') {
+                $json['success'] = $this->language->get('text_disconnect_revoked');
+            } elseif ($outcome === 'pasted') {
+                $json['success'] = $this->language->get('text_disconnect_pasted');
+            } else {
+                $json['warning'] = $this->language->get('text_disconnect_unconfirmed');
+            }
+        }
+
+        $this->response->addHeader('Content-Type: application/json');
+        $this->response->setOutput((string) json_encode($json));
+    }
+
+    /** The Connect flow. A seam so tests can script TackQuote's answers. */
+    protected function connectFlow(): Connect
+    {
+        $apiUrl = (string) $this->config->get('module_tackquotes_api_url');
+
+        return new Connect($apiUrl, static function (string $apiKey) use ($apiUrl): ApiClient {
+            return new ApiClient($apiUrl !== '' ? $apiUrl : Connect::DEFAULT_API_BASE_URL, $apiKey);
+        });
+    }
+
+    /**
+     * Store the key where a pasted key lives, keeping every other setting of the group.
+     * editSetting() rewrites the whole `module_tackquotes` group (admin/model/setting/
+     * setting.php: DELETE by code, then INSERT each key), so the group is read first;
+     * editValue() would silently do nothing on a store that never saved the form, because
+     * it only UPDATEs an existing row.
+     */
+    private function saveApiKey(string $apiKey): void
+    {
+        $this->load->model('setting/setting');
+        $settings = $this->model_setting_setting->getSetting('module_tackquotes');
+        $settings['module_tackquotes_api_key'] = $apiKey;
+        if ((string) ($settings['module_tackquotes_api_url'] ?? '') === '') {
+            $settings['module_tackquotes_api_url'] = Connect::DEFAULT_API_BASE_URL;
+        }
+        $this->model_setting_setting->editSetting('module_tackquotes', $settings);
+    }
+
+    private function connectNoticeType(string $result): string
+    {
+        switch ($result) {
+            case Connect::FINISH_CONNECTED:
+                return 'success';
+            case Connect::FINISH_CONNECTED_UNTESTED:
+            case Connect::FINISH_CANCELLED:
+                return 'warning';
+            default:
+                return 'danger';
+        }
+    }
+
+    /** One plain sentence per Connect outcome, plus TackQuote's own sentence when it sent one. */
+    private function connectMessage(string $result, string $detail = '', string $workspace = ''): string
+    {
+        $key = 'text_connect_' . $result;
+        $message = $this->language->get($key);
+        if ($message === $key) {
+            $message = $this->language->get('text_connect_refused_code');
+        }
+        if ($result === Connect::FINISH_CONNECTED && $workspace !== '') {
+            $message = sprintf($this->language->get('text_connect_connected_workspace'), $workspace);
+        }
+
+        return $detail !== '' && $detail !== $message ? $message . ' ' . $detail : $message;
     }
 
     /**
@@ -444,6 +625,12 @@ class Tackquotes extends Controller
         // for so long — it read as "this page's own URL", which is what it was.
         $data['save'] = $this->url->link('extension/tack/module/tackquotes.save', 'user_token=' . $this->session->data['user_token'], true);
         $data['test_action'] = $this->url->link('extension/tack/module/tackquotes.test', 'user_token=' . $this->session->data['user_token'], true);
+        // "Connect with TackQuote" (1.5.0). `true` = a URL for a script, not `&amp;`-escaped HTML.
+        $data['connect_action'] = $this->url->link('extension/tack/module/tackquotes.connect', 'user_token=' . $this->session->data['user_token'], true);
+        $data['disconnect_action'] = $this->url->link('extension/tack/module/tackquotes.disconnect', 'user_token=' . $this->session->data['user_token'], true);
+        // The outcome of a Connect return, shown once.
+        $data['connect_notice'] = $this->session->data['tackquote_connect_notice'] ?? null;
+        unset($this->session->data['tackquote_connect_notice']);
         $data['back'] = $this->url->link('marketplace/extension', 'user_token=' . $this->session->data['user_token'] . '&type=module', true);
         $data['user_token'] = $this->session->data['user_token'];
 

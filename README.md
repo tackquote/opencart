@@ -44,6 +44,39 @@ exactly these names.
 > invariant from `scripts/package-integrations.sh`; that script is not part of this
 > repository — `scripts/package.sh` builds the artifacts here.)
 
+> **New in 1.5.0 — Connect with TackQuote, no key to copy.** Extensions > Modules > TackQuote
+> has a **Connect with TackQuote** button. It sends you to TackQuote to sign in (or create a
+> workspace, with no email-confirmation step), you approve, and you land back on this page with
+> the extension's API key saved where a pasted key goes and tested. The key carries
+> `quotes:write` only, is named `OpenCart extension (Connect) - <store host>` in TackQuote under
+> Settings > Developer > API Keys, and counts as one of your TackQuote plan's storefronts, all
+> stores and plugins together (the Free plan includes one, so it works on Free while it is your
+> only connected store). Pressing Connect again for the same store replaces its key. Pasting a
+> key keeps working exactly as before. **Disconnect** removes the key here and, when Connect
+> issued it, revokes it in TackQuote (`POST /integrations/opencart/plugin-key/revoke`, used only
+> when the ping lists `plugin_key_revoke`); it is refused while quote-only mode is on.
+>
+> How it is kept safe: the store must be https (plain http only on a local development host);
+> a PKCE S256 verifier and a random `state` stay in **your admin session** (only the state's
+> SHA-256 is kept) and are used once; the browser is sent only to TackQuote's OpenCart consent
+> page for the request TackQuote just opened (`Connect::consentHost()`); the one-time code is
+> exchanged server to server and is useless without the verifier. TackQuote sends the browser
+> back to a small static page this extension ships,
+> `extension/tack/catalog/view/connect/return.html`, which forwards to the admin callback from
+> your store's own address. That hop exists because OpenCart 4.1 sets its session cookie
+> `SameSite=Strict` and shares it between admin and storefront: arriving at the admin straight
+> from tackquote.com would show the login page and log you out. The page reads only the admin
+> folder name and your admin `user_token` from its address, checks their shape, and builds the
+> admin URL from its own location and origin (a path containing `//` is refused, here and by
+> TackQuote). Keep the session SameSite setting (`config_session_samesite`, System > Settings)
+> at its default `Strict`: Connect is built for it and needs no change. Your admin `user_token`
+> travels in the connect return URL (it is OpenCart's per-session admin token, the same value in
+> every admin link, and opens nothing without your session cookie); TackQuote keeps it only in
+> the 15-minute connect request. Needs your admin to be one folder directly under your store
+> address (the default `admin/` or a renamed one) on the same host; otherwise paste a key.
+> Needs TackQuote with `/v1/storefront-connect/opencart` (an older server answers 404 and the
+> button says to paste a key).
+
 > **New in 1.4.0 — your TackQuote forms on your pages.** A new module, **TackQuote form**
 > (Extensions > Modules; one instance per form, placed with Design > Layouts at any
 > position), shows one of your TackQuote General forms (built in TackQuote under Forms) by

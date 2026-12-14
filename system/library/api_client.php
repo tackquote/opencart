@@ -33,7 +33,7 @@ class ApiClient
      * "version"; tests/run.php fails when the two differ (install.json is what OpenCart
      * records for the installed extension, and the library cannot read it at runtime).
      */
-    public const VERSION = '1.4.0';
+    public const VERSION = '1.5.0';
 
     /** @var string */
     protected string $baseUrl;
@@ -86,12 +86,35 @@ class ApiClient
      */
     protected function headers(): array
     {
-        return [
-            'Authorization: Bearer ' . $this->apiKey,
-            'X-Api-Key: ' . $this->apiKey,
+        $headers = [
             'Content-Type: application/json',
             'Accept: application/json',
             'User-Agent: TackQuote-OpenCart/' . self::VERSION,
+        ];
+        // No key (the two "Connect with TackQuote" calls, which run before a key exists):
+        // no auth header at all, rather than an empty `Bearer `.
+        if ($this->apiKey !== '') {
+            array_unshift($headers, 'Authorization: Bearer ' . $this->apiKey, 'X-Api-Key: ' . $this->apiKey);
+        }
+
+        return $headers;
+    }
+
+    /**
+     * One call for "Connect with TackQuote" (Connect.php), with or without a key, keeping
+     * the status and TackQuote's own message. `status` 0 = no answer at all. Never logs:
+     * the exchange answer carries the plaintext API key.
+     *
+     * @return array{status: int, data: array, message: string}
+     */
+    public function connectCall(string $method, string $path, ?array $body = null): array
+    {
+        $result = $this->exchange($method, $path, $body);
+
+        return [
+            'status' => $result['status'],
+            'data' => $result['error'] === null ? $result['data'] : [],
+            'message' => $result['status'] !== 0 && $result['error'] !== null ? $result['error'] : '',
         ];
     }
 

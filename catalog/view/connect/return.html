@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Returning to your OpenCart admin</title>
+<!--
+  TackQuote for OpenCart 1.5.0: the return page of "Connect with TackQuote".
+
+  TackQuote sends the browser here, not to the admin, because OpenCart 4.1 ships its
+  session cookie as SameSite=Strict and shares it between admin and storefront
+  (OCSESSID, path /). A navigation that starts on tackquote.com carries no Strict cookie,
+  so landing on an admin route would show the login page and a fresh cookie would log
+  the admin out. This file is static: no PHP runs, no session starts, no cookie is set.
+  The script below forwards, from this store's own origin, to the admin callback; that
+  navigation is same-site, so the admin session cookie goes with it.
+
+  It builds the admin URL ONLY from this page's own location and two shape-checked
+  values (the admin folder name and the admin user_token), so it cannot be made to send
+  the code anywhere but this store's admin. Nothing is shown from the URL, and nothing is
+  stored. See system/library/connect.php and README.md, "Connect with TackQuote".
+-->
+<style>
+  body { font-family: system-ui, sans-serif; margin: 3rem auto; max-width: 32rem; padding: 0 1rem; color: #1f2937; }
+</style>
+</head>
+<body>
+<p id="tackquote-return-text">Returning to your OpenCart admin…</p>
+<noscript><p>This page needs JavaScript to finish connecting. Go back to your OpenCart admin and paste a TackQuote API key instead.</p></noscript>
+<script>
+(function () {
+  var text = document.getElementById('tackquote-return-text');
+  var tail = /extension\/tack\/catalog\/view\/connect\/return\.html$/;
+  var params = new URLSearchParams(window.location.search);
+  var admin = params.get('admin') || '';
+  var token = params.get('user_token') || '';
+  var state = params.get('state') || '';
+  var code = params.get('code');
+  var error = params.get('error');
+  var b64 = /^[A-Za-z0-9_-]{43}$/;
+  var path = window.location.pathname;
+  var base = path.replace(tail, '');
+  // The store path must be a plain single-slash path: a base starting `//` would make
+  // the target a protocol-relative URL to another host. The target is ALSO prefixed with
+  // this page's own origin, so it can only ever be on this store.
+  var ok = tail.test(path)
+    && path.indexOf('//') === -1
+    && /^\/(?:[^/]+\/)*$/.test(base)
+    && /^[A-Za-z0-9_-]{1,64}$/.test(admin)
+    && /^[0-9a-f]{32}$/.test(token)
+    && b64.test(state)
+    && ((code !== null && b64.test(code) && error === null)
+      || (code === null && error === 'access_denied'));
+  if (!ok) {
+    text.textContent = 'This connect link is not usable. Go back to your OpenCart admin and press Connect with TackQuote again.';
+    return;
+  }
+  var target = window.location.origin + base + encodeURIComponent(admin) + '/index.php'
+    + '?route=extension/tack/module/tackquotes.callback'
+    + '&user_token=' + encodeURIComponent(token)
+    + (code !== null ? '&code=' + encodeURIComponent(code) : '&error=access_denied')
+    + '&state=' + encodeURIComponent(state);
+  window.location.replace(target);
+})();
+</script>
+</body>
+</html>

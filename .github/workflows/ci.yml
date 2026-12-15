@@ -32,7 +32,9 @@ jobs:
             | xargs -0 -n1 -P4 php -l
 
       - name: Run tests
-        run: php tests/run.php
+        run: |
+          php tests/run.php
+          node tests/return-page.mjs catalog/view/connect/return.html
 
       - name: Build release artifact(s)
         run: bash scripts/package.sh dist

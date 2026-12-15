@@ -23,6 +23,14 @@
        structurally unreachable and a permission denial showed the merchant
        nothing at all. One key path, and it is the vendor's. #}
     <div id="tackquote-test-result"></div>
+    {# The outcome of a "Connect with TackQuote" return (1.5.0), set once by
+       Tackquotes::callback() and cleared when read. Escaped HERE: OpenCart 4.1.0.4 runs
+       Twig with 'autoescape' => false (system/library/template/twig.php), and the text can
+       carry TackQuote's own sentence and the workspace name. The type is one of three
+       literals the controller sets. #}
+    {% if connect_notice %}
+      <div class="alert alert-{{ connect_notice.type|e('html_attr') }}" role="status" id="tackquote-connect-notice">{{ connect_notice.text|e }}</div>
+    {% endif %}
 
     <div class="card">
       <div class="card-header"><i class="fa-solid fa-pencil"></i> {{ text_edit }}</div>
@@ -35,6 +43,19 @@
                 <option value="1" {% if module_tackquotes_status %}selected{% endif %}>{{ text_enabled }}</option>
                 <option value="0" {% if not module_tackquotes_status %}selected{% endif %}>{{ text_disabled }}</option>
               </select>
+            </div>
+          </div>
+          {# "Connect with TackQuote" (1.5.0): type="button", outside the form's save. The
+             script posts to `…tackquotes.connect` and follows the consent URL it answers
+             with (checked server side by Connect::consentHost()). #}
+          <div class="mb-3 row">
+            <div class="col-sm-2 col-form-label">{{ entry_connect }}</div>
+            <div class="col-sm-10">
+              <button type="button" id="button-connect" class="btn btn-primary" data-tack-ajax-error="{{ error_ajax }}">{{ button_connect }}</button>
+              {% if module_tackquotes_api_key_masked %}
+                <button type="button" id="button-disconnect" class="btn btn-outline-danger" data-tack-ajax-error="{{ error_ajax }}">{{ button_disconnect }}</button>
+              {% endif %}
+              <div class="form-text">{{ entry_connect_help }}</div>
             </div>
           </div>
           <div class="mb-3 row">
@@ -210,6 +231,57 @@
     // Clears every existing child without parsing markup.
     resultEl.textContent = '';
     resultEl.appendChild(alertEl);
+  }
+
+  // ── Connect with TackQuote (1.5.0) ──────────────────────────────────────────────
+  var connectButton = document.getElementById('button-connect');
+  connectButton.addEventListener('click', function () {
+    resultEl.textContent = '';
+    connectButton.disabled = true;
+    fetch('{{ connect_action }}', {
+      method: 'post',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    })
+      .then(function (res) { return res.json(); })
+      .then(function (json) {
+        // Only an https (or local http) address: the server already checked it is
+        // TackQuote's OpenCart consent page for the request it just opened.
+        if (typeof json.redirect === 'string' && /^https?:\/\//.test(json.redirect)) {
+          window.location.assign(json.redirect);
+          return;
+        }
+        connectButton.disabled = false;
+        showResult('danger', json.error || connectButton.dataset.tackAjaxError);
+      })
+      .catch(function () {
+        connectButton.disabled = false;
+        showResult('danger', connectButton.dataset.tackAjaxError);
+      });
+  });
+
+  var disconnectButton = document.getElementById('button-disconnect');
+  if (disconnectButton) {
+    disconnectButton.addEventListener('click', function () {
+      resultEl.textContent = '';
+      disconnectButton.disabled = true;
+      fetch('{{ disconnect_action }}', {
+        method: 'post',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      })
+        .then(function (res) { return res.json(); })
+        .then(function (json) {
+          if (json.error) {
+            disconnectButton.disabled = false;
+            showResult('danger', json.error);
+          } else {
+            showResult(json.warning ? 'warning' : 'success', json.warning || json.success);
+          }
+        })
+        .catch(function () {
+          disconnectButton.disabled = false;
+          showResult('danger', disconnectButton.dataset.tackAjaxError);
+        });
+    });
   }
 
   button.addEventListener('click', function () {

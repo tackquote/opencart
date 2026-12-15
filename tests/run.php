@@ -1978,6 +1978,7 @@ check('the User-Agent names the version install.json declares, not a literal', f
 });
 
 require __DIR__ . '/general-forms-test.php';
+require __DIR__ . '/connect-test.php';
 
 // ------------------------------------------------------------------------ result
 

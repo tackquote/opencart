@@ -76,3 +76,33 @@ $_['entry_quote_only_groups_help'] = 'Used only when "Applies to" is set to sele
 // Error
 $_['error_quote_only_groups'] = 'Choose at least one customer group, or set "Applies to" back to Everyone or Guests only.';
 $_['error_quote_only_api_key'] = 'Save a TackQuote API key before switching on quote-only mode. Without a key no quote button is rendered, so enforcing quote-only would leave your storefront with no way to buy AND no way to request a quote.';
+
+// ── Connect with TackQuote (1.5.0) ───────────────────────────────────────────────────────
+// Connect asks TackQuote for this extension's API key instead of a key you copy. The
+// paste-a-key field above keeps working exactly as before.
+$_['entry_connect'] = 'Connect with TackQuote';
+$_['entry_connect_help'] = 'Sign in to TackQuote (or create a free workspace) and approve: TackQuote creates this extension\'s API key and it is saved here, with nothing to copy. It counts as one of your TackQuote plan\'s storefronts. Your store must use https. You can still paste a key instead.';
+$_['button_connect'] = 'Connect with TackQuote';
+$_['button_disconnect'] = 'Disconnect';
+$_['text_connect_connected'] = 'Connected to TackQuote. The connection test passed.';
+$_['text_connect_connected_workspace'] = 'Connected to TackQuote (workspace: %s). The connection test passed.';
+$_['text_connect_connected_untested'] = 'TackQuote sent an API key and it was saved, but the connection test did not pass.';
+$_['text_connect_cancelled'] = 'TackQuote was not connected. Nothing changed.';
+$_['text_connect_unverified'] = 'TackQuote was not connected: this sign-in could not be verified, expired, or was already used. Nothing was changed. Press Connect with TackQuote again.';
+$_['text_connect_not_finished'] = 'TackQuote was not connected: the sign-in did not finish. Nothing was changed. Press Connect with TackQuote again.';
+$_['text_connect_no_code'] = 'TackQuote was not connected: the sign-in response carried no usable code. Nothing was changed. Press Connect with TackQuote again.';
+$_['text_connect_no_key'] = 'TackQuote answered without a usable API key, so nothing was changed. Press Connect with TackQuote again, or paste an API key.';
+$_['text_connect_https_required'] = 'Connect needs your store to use https. Paste an API key instead, or switch your store to https.';
+$_['text_connect_admin_shape'] = 'Connect needs your OpenCart admin to be one folder under your store address. Paste an API key instead.';
+$_['text_connect_bad_consent_url'] = 'TackQuote answered with a sign-in address this extension will not open, so nothing was changed. Check the TackQuote API URL, or paste an API key instead.';
+$_['text_connect_unreachable'] = 'Could not reach TackQuote, so nothing was changed. Check the TackQuote API URL, then try again in a few minutes.';
+$_['text_connect_unsupported'] = 'This TackQuote server does not support Connect with TackQuote for OpenCart. Paste an API key instead.';
+$_['text_connect_busy'] = 'TackQuote is busy or unavailable right now, so nothing was changed. Try again in a few minutes.';
+$_['text_connect_plan'] = 'TackQuote did not connect this store: your TackQuote plan does not allow it. Nothing was changed on this store.';
+$_['text_connect_refused_start'] = 'TackQuote refused to start connecting this store, so nothing was changed.';
+$_['text_connect_refused_code'] = 'TackQuote refused the sign-in code: it is invalid, expired or already used. Nothing was changed.';
+$_['text_disconnect_nothing'] = 'No API key is saved, so there was nothing to disconnect.';
+$_['text_disconnect_revoked'] = 'Disconnected. The API key was removed from this store and revoked in TackQuote.';
+$_['text_disconnect_pasted'] = 'Disconnected. The pasted API key was removed from this store. It keeps working in TackQuote until you revoke it there under Settings > Developer > API Keys.';
+$_['text_disconnect_unconfirmed'] = 'Disconnected on this store, but TackQuote did not confirm the key was revoked. Revoke it in TackQuote under Settings > Developer > API Keys.';
+$_['error_disconnect_quote_only'] = 'Switch quote-only mode off and save before disconnecting. Without an API key no quote button is shown, so a quote-only store would have no way to buy or to request a quote.';

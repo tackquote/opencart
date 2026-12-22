@@ -33,7 +33,7 @@ class ApiClient
      * "version"; tests/run.php fails when the two differ (install.json is what OpenCart
      * records for the installed extension, and the library cannot read it at runtime).
      */
-    public const VERSION = '1.5.0';
+    public const VERSION = '1.5.1';
 
     /** @var string */
     protected string $baseUrl;
@@ -150,7 +150,11 @@ class ApiClient
         $errno = curl_errno($ch);
         $error = curl_error($ch);
         $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
+        // curl_close() has done nothing since PHP 8.0 (the handle is an object freed with
+        // $ch) and PHP 8.5 deprecates it, so it runs only where it still frees the handle.
+        if (PHP_VERSION_ID < 80000) {
+            curl_close($ch);
+        }
 
         if ($errno) {
             return ['error' => sprintf('Connection error: %s', $error), 'status' => 0, 'body' => ''];

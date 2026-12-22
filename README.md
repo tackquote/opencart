@@ -44,6 +44,9 @@ exactly these names.
 > invariant from `scripts/package-integrations.sh`; that script is not part of this
 > repository — `scripts/package.sh` builds the artifacts here.)
 
+> **New in 1.5.1 (2026-12-22) — no new features.** The API client no longer calls `curl_close()` on
+> PHP 8 (PHP 8.5 deprecates it). OpenCart 4.1.0.4, the current release, needs PHP 8.1 or later.
+
 > **New in 1.5.0 — Connect with TackQuote, no key to copy.** Extensions > Modules > TackQuote
 > has a **Connect with TackQuote** button. It sends you to TackQuote to sign in (or create a
 > workspace, with no email-confirmation step), you approve, and you land back on this page with

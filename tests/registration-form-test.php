@@ -142,7 +142,13 @@ check('catalog: a 422 passes TackQuote\'s message through, and does not flag the
         $controller->quoteList();
         $json = json_decode($response->output, true);
         assertSame('Tax / VAT registration number is required.', $json['error'] ?? null, 'message');
-        assertSame([], $cache->data, 'no flag');
+        // The cache legitimately holds the fetched registration policy (null here, kept for
+        // the TTL); what must be absent is the revoked-key flag.
+        assertTrue(!RegistrationForm::keyRevoked($cache, 'sk_live_storefront'), 'no flag');
+        assertSame([], array_values(array_filter(
+            array_keys($cache->data),
+            fn (string $k): bool => strpos($k, 'tackquotes_revoked_') === 0
+        )), 'no revoked-key entry of any key');
     } finally {
         RecordingApiClient::$fail = null;
     }

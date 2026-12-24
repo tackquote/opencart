@@ -85,6 +85,13 @@
               <input type="tel" id="tackquote-telephone" name="telephone" autocomplete="tel">
             </div>
           </div>
+          {% if tackquote_registration_html %}
+          {# Lane n10 G3: the seller's required details, built and escaped by RegistrationForm::html(). #}
+          <fieldset class="tackquote-registration" data-tackquote-registration>
+            <legend>{{ text_registration }}</legend>
+            {{ tackquote_registration_html }}
+          </fieldset>
+          {% endif %}
           <div class="tackquote-field">
             <label for="tackquote-note">{{ text_note }}</label>
             <textarea id="tackquote-note" name="note" rows="3"></textarea>

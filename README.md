@@ -396,6 +396,22 @@ subscriptions taken out before the switch). The third-party ecosystem cannot be
 enumerated. The invariant that holds unconditionally is the one the feature is
 sold on: nothing new can enter the cart.
 
+## Registration policy, errors and lifecycle (unreleased)
+
+- **Registration policy.** The request form renders the company details and questions the
+  seller requires, from TackQuote's `GET /integrations/opencart/registration-config`
+  (cached five minutes). An older TackQuote answers 404 and the form keeps its built-in
+  fields. TackQuote still validates every answer.
+- **Shopper errors.** A failed request shows one fixed line from the language file
+  (`error_unavailable`). TackQuote's own message is shown only for 400 and 422, where it
+  names the field to fix.
+- **Revoked key.** A `401` with `code: api_key_invalid` caches a flag that hides the
+  storefront buttons. A successful Test connection clears it; a new key starts clean.
+- **Lifecycle.** Switching the module's Status sends `activated` or `deactivated`, and
+  uninstall sends `uninstalled` (3 s, never blocks), then revokes the key when Connect with
+  TackQuote issued it. OpenCart gives a module only `install()` and `uninstall()`, so the
+  Status switch is the enable and disable.
+
 ## Build
 
 ```

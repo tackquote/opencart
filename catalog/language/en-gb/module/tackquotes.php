@@ -42,6 +42,9 @@ $_['error_empty_list']     = 'Your quote list is empty.';
 $_['error_too_many']       = 'A quote can hold up to 50 different products. Please split this into more than one request.';
 $_['error_throttled']      = 'Too many quote requests from this browser. Please wait a few minutes and try again.';
 $_['error_not_configured'] = 'TackQuote is not configured on this store yet.';
+// Lane n10 G4: the one line a shopper sees for any failure except a field to fix.
+$_['error_unavailable']    = 'We could not send your quote request right now. Please try again later or contact the store.';
+$_['text_registration']    = 'Details the store asks for';
 
 // ── Quote-only / B2B catalog mode ────────────────────────────────────────────────────────
 // Shown when the storefront refuses a cart or checkout request because the store is running

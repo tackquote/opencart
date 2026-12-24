@@ -51,6 +51,33 @@ class ApiClient
         $this->apiKey = $apiKey;
     }
 
+    /**
+     * Seconds a call may take. 20 for every request a person waits on; the lifecycle
+     * notice (uninstall, enable, disable) runs with 3 through withTimeout(), so a slow
+     * TackQuote never holds up the merchant's own admin action.
+     */
+    protected int $timeout = 20;
+
+    /**
+     * The last non-2xx answer: `status` (0 = no answer at all) and TackQuote's machine
+     * `code` when it sent one (`api_key_invalid` on a revoked key). Null after a 2xx.
+     *
+     * @var array{status: int, code: string}|null
+     */
+    public ?array $lastFailure = null;
+
+    /** The lifecycle events TackQuote's `POST /integrations/opencart/plugin-lifecycle` accepts. */
+    public const LIFECYCLE_EVENTS = ['installed', 'activated', 'deactivated', 'uninstalled'];
+
+    /** The same client with another per-call timeout, in seconds. */
+    public function withTimeout(int $seconds): self
+    {
+        $copy = clone $this;
+        $copy->timeout = max(1, $seconds);
+
+        return $copy;
+    }
+
     /** Outcomes of checkConnection(). */
     public const CONNECTION_OK = 'ok';
     public const CONNECTION_KEY_REJECTED = 'key_rejected';
@@ -139,7 +166,7 @@ class ApiClient
         curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $method);
         curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 20);
+        curl_setopt($ch, CURLOPT_TIMEOUT, $this->timeout);
         curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
 
         if ($body !== null) {
@@ -175,6 +202,8 @@ class ApiClient
     {
         $raw = $this->transport($method, $path, $body, $base);
         if ($raw['error'] !== null) {
+            $this->lastFailure = ['status' => 0, 'code' => ''];
+
             return ['status' => 0, 'data' => [], 'error' => $raw['error']];
         }
 
@@ -186,8 +215,15 @@ class ApiClient
                 ? (is_array($data['message']) ? implode(', ', $data['message']) : (string) $data['message'])
                 : sprintf('TackQuote API returned HTTP %d.', $httpCode);
 
+            $this->lastFailure = [
+                'status' => $httpCode,
+                'code' => is_array($data) && is_string($data['code'] ?? null) ? $data['code'] : '',
+            ];
+
             return ['status' => $httpCode, 'data' => is_array($data) ? $data : [], 'error' => $message];
         }
+
+        $this->lastFailure = null;
 
         return ['status' => $httpCode, 'data' => is_array($data) ? $data : [], 'error' => null];
     }
@@ -375,5 +411,77 @@ class ApiClient
     public function createQuoteRequest(array $payload)
     {
         return $this->request('POST', '/integrations/opencart/quote-requests', $payload);
+    }
+
+    /**
+     * The seller's registration policy (lane n10): `GET /integrations/opencart/registration-config`,
+     * the shape the Magento and WooCommerce routes answer. An older TackQuote answers 404;
+     * the caller then renders the built-in fields only.
+     *
+     * @return array<string, mixed>|null The policy, or null when there is none to use.
+     */
+    public function getRegistrationConfig(): ?array
+    {
+        if ($this->apiKey === '') {
+            return null;
+        }
+        $result = $this->exchange('GET', '/integrations/opencart/registration-config');
+
+        return $result['error'] === null && isset($result['data']['mode']) ? $result['data'] : null;
+    }
+
+    /**
+     * Tell TackQuote the extension was installed, enabled, disabled or removed (lane n10):
+     * `POST /integrations/opencart/plugin-lifecycle` with `{event, pluginVersion}`, 3 s,
+     * never throws. Skipped when the ping's capability list is known and lacks
+     * `lifecycle` (an older TackQuote has no such route); with no list it is sent anyway,
+     * since a server without the route only answers 404.
+     *
+     * @param list<string>|null $capabilities The ping's `capabilities`, or null when unknown.
+     */
+    public function notifyLifecycle(string $event, ?array $capabilities = null): bool
+    {
+        if ($this->apiKey === '' || !in_array($event, self::LIFECYCLE_EVENTS, true)) {
+            return false;
+        }
+        if (is_array($capabilities) && !in_array('lifecycle', $capabilities, true)) {
+            return false;
+        }
+        $previous = $this->timeout;
+        $this->timeout = 3;
+        try {
+            $result = $this->exchange(
+                'POST',
+                '/integrations/opencart/plugin-lifecycle',
+                ['event' => $event, 'pluginVersion' => self::VERSION]
+            );
+        } finally {
+            $this->timeout = $previous;
+        }
+
+        return $result['error'] === null;
+    }
+
+    /**
+     * The ping's capability list, or null when it could not be read (3 s).
+     *
+     * @return list<string>|null
+     */
+    public function capabilities(): ?array
+    {
+        if ($this->apiKey === '') {
+            return null;
+        }
+        $previous = $this->timeout;
+        $this->timeout = 3;
+        try {
+            $ping = $this->exchange('GET', '/integrations/opencart/ping');
+        } finally {
+            $this->timeout = $previous;
+        }
+
+        return $ping['error'] === null && is_array($ping['data']['capabilities'] ?? null)
+            ? array_values(array_filter($ping['data']['capabilities'], 'is_string'))
+            : null;
     }
 }

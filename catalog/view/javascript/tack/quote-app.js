@@ -304,6 +304,25 @@
     body.set('company', value('#tackquote-company'));
     body.set('telephone', value('#tackquote-telephone'));
     body.set('note', value('#tackquote-note'));
+    // Lane n10 G3: the seller's required details and own questions. Only fields that
+    // apply to this request (company or individual) are sent; the server reads only the
+    // keys the seller's policy names.
+    var isCompany = value('#tackquote-company') !== '';
+    document.querySelectorAll('[data-tackquote-registration] .tackquote-reg-field').forEach(function (wrap) {
+      var applies = wrap.getAttribute('data-tq-applies');
+      if ((applies === 'company' && !isCompany) || (applies === 'buyer' && isCompany)) {
+        return;
+      }
+      var input = wrap.querySelector('input, select, textarea');
+      if (!input || !input.name) {
+        return;
+      }
+      if (input.type === 'checkbox') {
+        body.set(input.name, input.checked ? '1' : '');
+      } else {
+        body.set(input.name, input.value.trim());
+      }
+    });
     list.forEach(function (row, index) {
       body.set('items[' + index + '][product_id]', String(row.productId));
       body.set('items[' + index + '][quantity]', String(row.qty));
@@ -629,5 +648,23 @@
 
   bindProductControls();
   bindTiles();
+  bindRegistration();
   render();
+
+  // Lane n10 G3: show a company-only field when a company name is typed, and an
+  // individual-only field when it is not.
+  function bindRegistration() {
+    var company = document.querySelector('#tackquote-company');
+    var sync = function () {
+      var isCompany = !!company && company.value.trim() !== '';
+      document.querySelectorAll('[data-tackquote-registration] .tackquote-reg-field').forEach(function (wrap) {
+        var applies = wrap.getAttribute('data-tq-applies');
+        wrap.hidden = (applies === 'company' && !isCompany) || (applies === 'buyer' && isCompany);
+      });
+    };
+    if (company) {
+      company.addEventListener('input', sync);
+    }
+    sync();
+  }
 })();

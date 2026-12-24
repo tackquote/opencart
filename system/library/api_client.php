@@ -33,7 +33,7 @@ class ApiClient
      * "version"; tests/run.php fails when the two differ (install.json is what OpenCart
      * records for the installed extension, and the library cannot read it at runtime).
      */
-    public const VERSION = '1.5.1';
+    public const VERSION = '1.6.0';
 
     /** @var string */
     protected string $baseUrl;

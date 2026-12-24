@@ -44,6 +44,15 @@ exactly these names.
 > invariant from `scripts/package-integrations.sh`; that script is not part of this
 > repository — `scripts/package.sh` builds the artifacts here.)
 
+> **New in 1.6.0 (2026-12-24).** The quote form now asks for the company details and the
+> questions you require in TackQuote's buyer settings, so a request that needs them is no longer
+> refused. If a request still fails, the shopper sees one plain line instead of a technical
+> message; only a message that names a field to fix is shown as TackQuote wrote it. If TackQuote
+> stops accepting this store's API key, the quote buttons hide until Test connection succeeds
+> again. Switching the module on or off, and uninstalling it, tells TackQuote (uninstall also
+> revokes a key that Connect with TackQuote created). An older TackQuote simply keeps the form
+> as it was. Details: [Registration policy, errors and lifecycle](#registration-policy-errors-and-lifecycle-160).
+
 > **New in 1.5.1 (2026-12-22) — no new features.** The API client no longer calls `curl_close()` on
 > PHP 8 (PHP 8.5 deprecates it). OpenCart 4.1.0.4, the current release, needs PHP 8.1 or later.
 
@@ -396,7 +405,7 @@ subscriptions taken out before the switch). The third-party ecosystem cannot be
 enumerated. The invariant that holds unconditionally is the one the feature is
 sold on: nothing new can enter the cart.
 
-## Registration policy, errors and lifecycle (unreleased)
+## Registration policy, errors and lifecycle (1.6.0)
 
 - **Registration policy.** The request form renders the company details and questions the
   seller requires, from TackQuote's `GET /integrations/opencart/registration-config`

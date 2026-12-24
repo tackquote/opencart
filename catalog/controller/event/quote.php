@@ -28,6 +28,8 @@
 namespace Opencart\Catalog\Controller\Extension\Tack\Event;
 
 use Opencart\System\Engine\Controller;
+use Opencart\System\Library\Extension\Tack\ApiClient;
+use Opencart\System\Library\Extension\Tack\RegistrationForm;
 
 class Quote extends Controller
 {
@@ -244,6 +246,10 @@ class Quote extends Controller
             'tackquote_submit_url' => $this->url->link('extension/tack/module/tackquotes.quoteList', 'language=' . $this->config->get('config_language'), true),
             'tackquote_asset_base' => 'extension/tack/catalog/view/',
             'tackquote_customer' => $customer,
+            // Lane n10 G3: the seller's required company details and own questions, as
+            // escaped HTML ('' when TackQuote has no policy to give).
+            'tackquote_registration_html' => RegistrationForm::html($this->registrationPolicy()),
+            'text_registration' => $this->language->get('text_registration'),
             'tackquote_listing_buttons' => (bool) $this->config->get('module_tackquotes_listing_button'),
             'tackquote_quote_list' => (bool) $this->config->get('module_tackquotes_quote_list'),
             'tackquote_add_label' => $this->addToQuoteLabel(),
@@ -282,8 +288,13 @@ class Quote extends Controller
      */
     private function isActive(): bool
     {
+        $apiKey = (string) $this->config->get('module_tackquotes_api_key');
+
+        // Lane n10 G5: a key TackQuote refused (cached on the first 401 api_key_invalid)
+        // hides every button until a Test connection in the admin succeeds again.
         return (bool) $this->config->get('module_tackquotes_status')
-            && (string) $this->config->get('module_tackquotes_api_key') !== '';
+            && $apiKey !== ''
+            && !RegistrationForm::keyRevoked($this->registry->get('cache'), $apiKey);
     }
 
     /**
@@ -311,5 +322,23 @@ class Quote extends Controller
     {
         return (string) ($this->config->get('module_tackquotes_button_label')
             ?: $this->language->get('button_default_label'));
+    }
+
+    /**
+     * The seller's registration policy, cached for RegistrationForm::TTL (lane n10 G3).
+     *
+     * @return array<string, mixed>|null
+     */
+    protected function registrationPolicy(): ?array
+    {
+        $apiUrl = (string) ($this->config->get('module_tackquotes_api_url') ?: 'https://api.tackquote.com/v1');
+        $apiKey = (string) $this->config->get('module_tackquotes_api_key');
+
+        return RegistrationForm::cachedPolicy(
+            $this->registry->get('cache'),
+            $apiUrl,
+            $apiKey,
+            static fn (): ?array => (new ApiClient($apiUrl, $apiKey))->withTimeout(5)->getRegistrationConfig()
+        );
     }
 }

@@ -18,6 +18,7 @@ namespace Opencart\Catalog\Controller\Extension\Tack\Module;
 
 use Opencart\System\Engine\Controller;
 use Opencart\System\Library\Extension\Tack\ApiClient;
+use Opencart\System\Library\Extension\Tack\RegistrationForm;
 
 class Tackquotes extends Controller
 {
@@ -47,6 +48,11 @@ class Tackquotes extends Controller
         }
         if (!$this->config->get('module_tackquotes_api_key')) {
             // Not configured yet — don't show a button that can't work.
+            return '';
+        }
+        if (RegistrationForm::keyRevoked($this->registry->get('cache'), (string) $this->config->get('module_tackquotes_api_key'))) {
+            // TackQuote refused this key (lane n10 G5): a button whose requests would all
+            // fail is hidden until a Test connection in the admin succeeds again.
             return '';
         }
 
@@ -222,12 +228,20 @@ class Tackquotes extends Controller
             // The note is the note again. Nothing is dropped: the endpoint stores each
             // field on the buyer record, and leaves it EMPTY when the shopper typed
             // nothing rather than filling it in for them.
+            // The seller's required company details and own questions (lane n10 G3),
+            // read only for the keys the policy names.
+            $registration = RegistrationForm::collect(
+                $this->registrationPolicy(),
+                $this->request->post['tq_company'] ?? [],
+                $this->request->post['tq_custom'] ?? [],
+                $company !== ''
+            );
             $json = $this->send($email, $note, $lineItems, [
                 'firstName' => $firstName,
                 'lastName' => $lastName,
                 'companyName' => $company,
                 'phone' => $telephone,
-            ]);
+            ], $registration);
         }
 
         $this->response->addHeader('Content-Type: application/json');
@@ -247,7 +261,7 @@ class Tackquotes extends Controller
      *                                                   inputs at all, so it passes none.
      * @return array<string, mixed> JSON response body
      */
-    private function send(string $email, string $note, array $lineItems, array $identity = []): array
+    private function send(string $email, string $note, array $lineItems, array $identity = [], array $registration = []): array
     {
         $apiUrl = (string) $this->config->get('module_tackquotes_api_url');
         $apiKey = (string) $this->config->get('module_tackquotes_api_key');
@@ -279,6 +293,12 @@ class Tackquotes extends Controller
             }
         }
 
+        foreach (['company', 'customFields'] as $field) {
+            if (isset($registration[$field]) && is_array($registration[$field]) && $registration[$field] !== []) {
+                $payload[$field] = $registration[$field];
+            }
+        }
+
         $currency = $this->activeCurrency();
         if ($currency !== '') {
             $payload['currency'] = $currency;
@@ -288,9 +308,20 @@ class Tackquotes extends Controller
         $result = $client->createQuoteRequest($payload);
 
         if (is_string($result)) {
-            // The API call failed (bad key, network error, validation). Surface the real
-            // message rather than pretending it worked.
-            return ['error' => $result];
+            // The call failed. Lane n10 G4: TackQuote's own message only for 400/422,
+            // where it names the field to fix; any other failure (no answer, 401, 403,
+            // 404, 5xx) is the store's one fixed line, so a key or plan message never
+            // reaches a shopper. G5: a revoked key hides the buttons until a successful
+            // Test connection.
+            if (RegistrationForm::isKeyRevoked($client->lastFailure)) {
+                RegistrationForm::markKeyRevoked($this->registry->get('cache'), $apiKey);
+            }
+
+            return ['error' => RegistrationForm::shopperError(
+                $client->lastFailure,
+                $result,
+                $this->language->get('error_unavailable')
+            )];
         }
 
         return [
@@ -299,6 +330,24 @@ class Tackquotes extends Controller
             'quoteNumber' => $result['quoteNumber'] ?? '',
             'portalUrl' => $result['portalUrl'] ?? '',
         ];
+    }
+
+    /**
+     * The seller's registration policy through this controller's client seam (lane n10 G3).
+     *
+     * @return array<string, mixed>|null
+     */
+    private function registrationPolicy(): ?array
+    {
+        $apiUrl = (string) ($this->config->get('module_tackquotes_api_url') ?: 'https://api.tackquote.com/v1');
+        $apiKey = (string) $this->config->get('module_tackquotes_api_key');
+
+        return RegistrationForm::cachedPolicy(
+            $this->registry->get('cache'),
+            $apiUrl,
+            $apiKey,
+            fn (): ?array => $this->apiClient($apiUrl, $apiKey)->withTimeout(5)->getRegistrationConfig()
+        );
     }
 
     /**

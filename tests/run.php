@@ -42,6 +42,7 @@ require __DIR__ . '/opencart-stubs.php';
 require $root . '/system/library/api_client.php';
 require $root . '/system/library/api_guard.php';
 require $root . '/system/library/general_forms.php';
+require $root . '/system/library/registration_form.php';
 require $root . '/admin/controller/module/tackquotes.php';
 require $root . '/catalog/controller/module/tackquotes.php';
 require $root . '/catalog/controller/api/product.php';
@@ -113,7 +114,22 @@ function assertSame($expected, $actual, string $message): void
  * @param array<string, mixed>  $config
  * @return array{0: Tackquotes, 1: Response, 2: SettingModel}
  */
-function makeController(array $granted, array $post = [], array $config = [], string $class = Tackquotes::class): array
+/**
+ * The admin controller with its lifecycle notice recorded instead of sent (lane n10 G2):
+ * the default for makeController(), so no admin test reaches the network by saving.
+ */
+class QuietTackquotes extends Tackquotes
+{
+    /** @var list<string> */
+    public static array $lifecycle = [];
+
+    protected function sendLifecycle(string $event): void
+    {
+        self::$lifecycle[] = $event;
+    }
+}
+
+function makeController(array $granted, array $post = [], array $config = [], string $class = QuietTackquotes::class): array
 {
     $registry = new Registry();
 
@@ -899,11 +915,27 @@ class RecordingApiClient extends \Opencart\System\Library\Extension\Tack\ApiClie
     /** @var array<int, array<string, mixed>> */
     public static array $calls = [];
 
+    /** Lane n10: the policy getRegistrationConfig() answers (null = an older TackQuote). */
+    public static ?array $policy = null;
+
+    /** Lane n10: when set, createQuoteRequest() fails with this [status, code, message]. */
+    public static ?array $fail = null;
+
     public function createQuoteRequest(array $payload)
     {
         self::$calls[] = $payload;
+        if (self::$fail !== null) {
+            $this->lastFailure = ['status' => self::$fail[0], 'code' => self::$fail[1]];
+
+            return self::$fail[2];
+        }
 
         return ['id' => 'q-1', 'quoteNumber' => 'TK-2026-000001', 'portalUrl' => 'https://portal.example/q-1'];
+    }
+
+    public function getRegistrationConfig(): ?array
+    {
+        return self::$policy;
     }
 }
 
@@ -926,7 +958,7 @@ class ProbeStorefront extends CatalogTackquotes
  * @param array<string, mixed> $post
  * @return array{0: ProbeStorefront, 1: Response}
  */
-function makeStorefront(array $post): array
+function makeStorefront(array $post, ?object $cache = null): array
 {
     RecordingApiClient::$calls = [];
 
@@ -953,6 +985,10 @@ function makeStorefront(array $post): array
         'load',
         new Loader($registry, dirname(__DIR__) . '/catalog/language/en-gb/module/tackquotes.php')
     );
+
+    if ($cache !== null) {
+        $registry->set('cache', $cache);
+    }
 
     return [new ProbeStorefront($registry), $response];
 }
@@ -1979,6 +2015,7 @@ check('the User-Agent names the version install.json declares, not a literal', f
 
 require __DIR__ . '/general-forms-test.php';
 require __DIR__ . '/connect-test.php';
+require __DIR__ . '/registration-form-test.php';
 
 // ------------------------------------------------------------------------ result
 

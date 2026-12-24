@@ -33,6 +33,7 @@ use Opencart\System\Library\Extension\Tack\ApiClient;
 use Opencart\System\Library\Extension\Tack\Connect;
 use Opencart\System\Library\Extension\Tack\GeneralForms;
 use Opencart\System\Library\Extension\Tack\QuoteOnly;
+use Opencart\System\Library\Extension\Tack\RegistrationForm;
 
 class Tackquotes extends Controller
 {
@@ -135,7 +136,17 @@ class Tackquotes extends Controller
         }
 
         if (!$json) {
+            // Lane n10 G2: OpenCart has no enable/disable hook for a module (its admin
+            // controller gets install() and uninstall() only, docs.opencart.com/developer-guide/
+            // extensions), so the Status switch is the enable/disable. Read before the save.
+            $wasEnabled = (int) $this->config->get('module_tackquotes_status') === 1;
+
             $this->model_setting_setting_save();
+
+            $isEnabled = (int) ($this->request->post['module_tackquotes_status'] ?? 0) === 1;
+            if ($wasEnabled !== $isEnabled) {
+                $this->sendLifecycle($isEnabled ? 'activated' : 'deactivated');
+            }
 
             $json['success'] = $this->language->get('text_success');
         }
@@ -207,6 +218,9 @@ class Tackquotes extends Controller
             switch ($check['result']) {
                 case ApiClient::CONNECTION_OK:
                     $json['success'] = $this->language->get('text_test_success');
+                    // Lane n10 G5: TackQuote accepts the key again, so the storefront
+                    // buttons a revoked key hid come back.
+                    RegistrationForm::clearKeyRevoked($this->registry->get('cache'), $apiKey);
                     break;
                 case ApiClient::CONNECTION_KEY_REJECTED:
                     $json['error'] = $this->language->get('error_test_key_rejected');
@@ -419,6 +433,26 @@ class Tackquotes extends Controller
     }
 
     /**
+     * One lifecycle notice to TackQuote (lane n10 G2): `{event, pluginVersion}` with a 3 s
+     * timeout, after a capability check (`lifecycle` in the ping). Never throws, never
+     * blocks the admin action. A seam so the tests record the event without a network call.
+     */
+    protected function sendLifecycle(string $event): void
+    {
+        $apiKey = (string) $this->config->get('module_tackquotes_api_key');
+        if ($apiKey === '') {
+            return;
+        }
+        $apiUrl = (string) ($this->config->get('module_tackquotes_api_url') ?: 'https://api.tackquote.com/v1');
+        try {
+            $client = $this->connectionClient($apiUrl, $apiKey);
+            $client->notifyLifecycle($event, $client->capabilities());
+        } catch (\Throwable $e) {
+            // Best effort.
+        }
+    }
+
+    /**
      * Registers the two storefront view events this extension needs.
      *
      * WHY EVENTS. OpenCart's layout positions are page-level, so a module can only put the
@@ -452,6 +486,20 @@ class Tackquotes extends Controller
 
     public function uninstall(): void
     {
+        // Lane n10 G2: tell TackQuote the extension was removed (3 s, never blocks), then
+        // revoke the key when "Connect with TackQuote" issued it, as Disconnect does. Both
+        // run before the settings that hold the key are deleted. A pasted key stays valid:
+        // the seller created it and may use it elsewhere.
+        $apiKey = (string) $this->config->get('module_tackquotes_api_key');
+        if ($apiKey !== '') {
+            $this->sendLifecycle('uninstalled');
+            try {
+                $this->connectFlow()->revokeIfConnected($apiKey);
+            } catch (\Throwable $e) {
+                // Best effort: an uninstall must never fail on TackQuote's answer.
+            }
+        }
+
         // The TackQuote form module's kept form lists, read before the settings that key them go.
         GeneralForms::clearCache(
             $this->registry->get('cache'),

@@ -44,6 +44,15 @@ exactly these names.
 > invariant from `scripts/package-integrations.sh`; that script is not part of this
 > repository — `scripts/package.sh` builds the artifacts here.)
 
+> **New in 1.6.0 (2026-12-24).** The quote form now asks for the company details and the
+> questions you require in TackQuote's buyer settings, so a request that needs them is no longer
+> refused. If a request still fails, the shopper sees one plain line instead of a technical
+> message; only a message that names a field to fix is shown as TackQuote wrote it. If TackQuote
+> stops accepting this store's API key, the quote buttons hide until Test connection succeeds
+> again. Switching the module on or off, and uninstalling it, tells TackQuote (uninstall also
+> revokes a key that Connect with TackQuote created). An older TackQuote simply keeps the form
+> as it was. Details: [Registration policy, errors and lifecycle](#registration-policy-errors-and-lifecycle-160).
+
 > **New in 1.5.1 (2026-12-22) — no new features.** The API client no longer calls `curl_close()` on
 > PHP 8 (PHP 8.5 deprecates it). OpenCart 4.1.0.4, the current release, needs PHP 8.1 or later.
 
@@ -395,6 +404,22 @@ design) and `catalog/controller/cron/subscription.php` (recurring billing for
 subscriptions taken out before the switch). The third-party ecosystem cannot be
 enumerated. The invariant that holds unconditionally is the one the feature is
 sold on: nothing new can enter the cart.
+
+## Registration policy, errors and lifecycle (1.6.0)
+
+- **Registration policy.** The request form renders the company details and questions the
+  seller requires, from TackQuote's `GET /integrations/opencart/registration-config`
+  (cached five minutes). An older TackQuote answers 404 and the form keeps its built-in
+  fields. TackQuote still validates every answer.
+- **Shopper errors.** A failed request shows one fixed line from the language file
+  (`error_unavailable`). TackQuote's own message is shown only for 400 and 422, where it
+  names the field to fix.
+- **Revoked key.** A `401` with `code: api_key_invalid` caches a flag that hides the
+  storefront buttons. A successful Test connection clears it; a new key starts clean.
+- **Lifecycle.** Switching the module's Status sends `activated` or `deactivated`, and
+  uninstall sends `uninstalled` (3 s, never blocks), then revokes the key when Connect with
+  TackQuote issued it. OpenCart gives a module only `install()` and `uninstall()`, so the
+  Status switch is the enable and disable.
 
 ## Build
 

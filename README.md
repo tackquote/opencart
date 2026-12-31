@@ -431,6 +431,10 @@ If either is missing, the product page stays exactly as it is.
 - **What checkout would refuse is said before it goes in the cart:** an option or product short
   of stock (unless your store sells out of stock items) and the product's minimum quantity.
   Rules you set in TackQuote (smallest quantity, step, largest) are checked too.
+- **Calls to TackQuote:** what shoppers type is checked in your store. TackQuote is only asked how a
+  product's options lie in the grid and for its quantity rules, once in 12 hours for a product and
+  language, and for 200 products a day at most, so visitors cannot use up your monthly API calls. A rule
+  you change in TackQuote can take 12 hours to show.
 - **Quote-only mode:** the grid stays, and only quotes.
 - **No SKU for an option.** OpenCart does not keep one, so a quote line carries the product's
   model and the options in its name: `Work Tee (Size: S, Color: Red)`.

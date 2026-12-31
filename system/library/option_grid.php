@@ -35,10 +35,20 @@ class OptionGrid
     public const MAX_LINES = 100;
     public const MAX_QUANTITY = 100000;
 
-    /** Seconds the capability and a layout are kept, and how long a failure is. */
+    /**
+     * Every call counts toward the seller's monthly TackQuote allowance, so TackQuote is asked
+     * about the PRODUCT, never about what a shopper types. A product changed here is asked
+     * about again at once; a rule changed in TackQuote shows within TTL_LAYOUT.
+     */
     private const TTL_SUPPORTED = 3600;
-    private const TTL_LAYOUT = 300;
-    private const TTL_FAILED = 60;
+    private const TTL_LAYOUT = 43200;
+    /** Seconds until asking again: after "no grid route here", and after no answer. */
+    private const TTL_UNSUPPORTED = 1800;
+    private const TTL_FAILED = 300;
+    /** Layouts the whole store may ask for in a day, whoever causes it. */
+    private const ASKS_A_DAY = 200;
+    /** Seconds an old layout stays at hand for when TackQuote cannot be asked. */
+    private const TTL_OLD = 2592000;
 
     /** `<product_option_id>:<product_option_value_id>`, comma joined, by option id. */
     private const ID = '/^[1-9]\d{0,9}:[1-9]\d{0,9}(?:,[1-9]\d{0,9}:[1-9]\d{0,9}){0,9}$/D';
@@ -71,8 +81,8 @@ class OptionGrid
     }
 
     /**
-     * Does this TackQuote have the grid route? Its ping says so. Asked once an hour; a
-     * failed ask is kept a minute, so a TackQuote that is away does not slow every page.
+     * Does this TackQuote have the grid route? Its ping says so. Asked once an hour,
+     * and every half hour while it is not there.
      */
     public function isSupported(): bool
     {
@@ -85,7 +95,7 @@ class OptionGrid
         $capabilities = $this->client->capabilities();
         $supported = is_array($capabilities) && in_array(self::CAPABILITY, $capabilities, true);
         if (is_object($cache)) {
-            $cache->set($key, ['supported' => $supported], is_array($capabilities) ? self::TTL_SUPPORTED : self::TTL_FAILED);
+            $cache->set($key, ['supported' => $supported], $supported ? self::TTL_SUPPORTED : self::TTL_UNSUPPORTED);
         }
 
         return $supported;
@@ -206,13 +216,11 @@ class OptionGrid
             return null;
         }
 
-        $answer = $this->ask($options, $lines);
-        if (is_array($answer) && ($answer['status'] ?? '') === 'none') {
+        $layout = $this->layout((int) $product['product_id'], $options, false);
+        if (($layout['status'] ?? '') === 'none') {
             return null;
         }
-        $problems = is_array($answer) && is_array($answer['answer']['problems'] ?? null)
-            ? array_values(array_filter($answer['answer']['problems'], 'is_array'))
-            : [];
+        $problems = is_array($layout['grid'] ?? null) ? $this->rulesBroken($layout['grid'], $lines) : [];
 
         $shown = $this->pricesShown();
         $counted = array_sum($lines) + array_sum($inCart);
@@ -418,49 +426,113 @@ class OptionGrid
     }
 
     /**
-     * The laid out grid, kept five minutes in OpenCart's cache for each product, language
-     * and store. It holds no price, stock or person. A failure is kept a minute as "no grid".
+     * The laid out grid with the seller's quantity rules, kept in OpenCart's cache for each
+     * product, language and store. It holds no price, stock or person. An old one stays in
+     * use while TackQuote is away or was asked often enough today.
      *
-     * @return array<string, mixed>
+     * @param bool $mayAsk false: only what is kept, TackQuote is never asked
+     *
+     * @return array<string, mixed>|null null when there is nothing to go by
      */
-    private function layout(int $productId, array $options): array
+    private function layout(int $productId, array $options, bool $mayAsk = true): ?array
     {
         $config = $this->registry->get('config');
         $cache = $this->registry->get('cache');
         $key = 'tackquotes.grid.' . (int) $config->get('config_store_id') . '-' . (int) $config->get('config_language_id') . '-' . $productId;
         $asked = sha1((string) json_encode([$options['options'], $options['variants'], $this->account()]));
         $kept = is_object($cache) ? $cache->get($key) : null;
-        if (is_array($kept) && ($kept['asked'] ?? '') === $asked && is_array($kept['answer'] ?? null)) {
-            return $kept['answer'];
+        $kept = is_array($kept) && ($kept['asked'] ?? '') === $asked ? $kept : null;
+        $old = is_array($kept['answer'] ?? null) ? $kept['answer'] : null;
+        if (!$mayAsk || !is_object($cache) || (int) ($kept['until'] ?? 0) > time()
+            || !self::countAsk(defined('DIR_CACHE') ? DIR_CACHE . 'tackquotes_asked_' . $this->account() . '.json' : '')) {
+            return $old;
         }
-        $answer = $this->ask($options, null);
+        $answer = $this->client->request('POST', self::PATH, ['options' => $options['options'], 'variants' => $options['variants']]);
         $failed = !is_array($answer);
         if ($failed) {
-            $answer = ['status' => 'none'];
+            $answer = $old;
         }
-        if (is_object($cache)) {
-            $cache->set($key, ['asked' => $asked, 'answer' => $answer], $failed ? self::TTL_FAILED : self::TTL_LAYOUT);
-        }
+        $cache->set($key, [
+            'asked' => $asked,
+            'until' => time() + ($failed ? self::TTL_FAILED : self::TTL_LAYOUT),
+            'answer' => $answer,
+        ], self::TTL_OLD);
 
         return $answer;
     }
 
     /**
-     * @param array<string, int>|null $lines typed units, or null for the layout
-     *
-     * @return array<string, mixed>|string TackQuote's answer, or an error nobody is shown
+     * Count one more question to TackQuote, or refuse it: a robot walking through every
+     * product must not use up the seller's allowance. Locked, so that many requests at once
+     * are still counted one by one. Nowhere to count means not asking.
      */
-    private function ask(array $options, ?array $lines)
+    private static function countAsk(string $file): bool
     {
-        $body = ['options' => $options['options'], 'variants' => $options['variants']];
-        if ($lines !== null) {
-            $body['lines'] = [];
-            foreach ($lines as $id => $quantity) {
-                $body['lines'][] = ['id' => $id, 'quantity' => $quantity];
+        $handle = $file === '' ? false : @fopen($file, 'c+');
+        if (!$handle) {
+            return false;
+        }
+        flock($handle, LOCK_EX);
+        $kept = json_decode((string) stream_get_contents($handle), true);
+        $day = gmdate('Y-m-d');
+        $asked = is_array($kept) && isset($kept['day'], $kept['asked']) && $kept['day'] === $day ? (int) $kept['asked'] : 0;
+        $may = $asked < self::ASKS_A_DAY;
+        if ($may) {
+            ftruncate($handle, 0);
+            rewind($handle);
+            fwrite($handle, (string) json_encode(['day' => $day, 'asked' => $asked + 1]));
+        }
+        fclose($handle);
+
+        return $may;
+    }
+
+    /**
+     * The seller's rules the typed units break, read from the kept layout. A box's `min` is
+     * already a multiple of its `step`, which joins the pack size and the order multiple.
+     * What the cart holds is not counted, as in TackQuote.
+     *
+     * @param array<string, int> $lines combination id => units
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function rulesBroken(array $grid, array $lines): array
+    {
+        $problems = [];
+        $total = 0;
+        foreach (isset($grid['cells']) && is_array($grid['cells']) ? $grid['cells'] : [] as $cell) {
+            $id = isset($cell['id']) ? (string) $cell['id'] : '';
+            if (!isset($lines[$id])) {
+                continue;
+            }
+            $quantity = (int) $lines[$id];
+            $total += $quantity;
+            $step = max(1, isset($cell['step']) ? (int) $cell['step'] : 1);
+            $min = max(1, isset($cell['min']) ? (int) $cell['min'] : 1);
+            $max = isset($cell['max']) && is_numeric($cell['max']) ? (int) floor($cell['max']) : null;
+            if ($quantity % $step !== 0) {
+                $broken = ['ORDER_MULTIPLE', $step];
+            } elseif ($quantity < $min) {
+                $broken = ['MIN_ORDER_QTY', $min];
+            } elseif ($max !== null && $quantity > $max) {
+                $broken = ['MAX_ORDER_QTY', $max];
+            } else {
+                continue;
+            }
+            $use = max($min, (int) ceil($quantity / $step) * $step);
+            if ($max !== null && $use > $max) {
+                $use = (int) floor($max / $step) * $step;
+            }
+            $problems[] = $this->problem($id, $broken[0], 'all', ['limit' => $broken[1]] + ($use >= $min ? ['use' => $use] : []));
+        }
+        foreach (['minTotal' => 'MIN_PARENT_QTY', 'maxTotal' => 'MAX_PARENT_QTY'] as $key => $code) {
+            $limit = isset($grid[$key]) && is_numeric($grid[$key]) ? $grid[$key] + 0 : null;
+            if ($total > 0 && $limit !== null && ($key === 'minTotal' ? $total < $limit : $total > $limit)) {
+                $problems[] = $this->problem(null, $code, 'all', ['limit' => $limit, 'actual' => $total]);
             }
         }
 
-        return $this->client->request('POST', self::PATH, $body);
+        return $problems;
     }
 
     // ── What the store knows ────────────────────────────────────────────────

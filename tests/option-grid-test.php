@@ -23,6 +23,8 @@
  *   G10 storeProblems(): judge the minimum on one box -> "the minimum counts all options".
  *   G11 placeGrid(): drop fits() -> "a product with a text option gets no element".
  *   G13 say(): drop the English load -> "reads English, never a key".
+ *   G14 evaluate(): let layout() ask, or drop rulesBroken() -> "typed numbers never reach TackQuote".
+ *   G15 countAsk(): always yes, or layout(): forget the old one -> "a robot walking through products".
  *   G12 describe(): keep a price TackQuote sent -> "TackQuote's price never shows".
  */
 
@@ -45,6 +47,15 @@ echo "\nTackQuote for OpenCart — size and color grid\n";
 
 if (!defined('DIR_IMAGE')) {
     define('DIR_IMAGE', sys_get_temp_dir() . '/');
+}
+
+if (!defined('DIR_CACHE')) {
+    define('DIR_CACHE', sys_get_temp_dir() . '/tackquotes-grid-test-' . getmypid() . '/');
+    mkdir(DIR_CACHE);
+    register_shutdown_function(static function (): void {
+        array_map('unlink', glob(DIR_CACHE . '*') ?: []);
+        rmdir(DIR_CACHE);
+    });
 }
 
 /** Loads the language file a route names, so a key in the wrong file is missed. */
@@ -148,12 +159,14 @@ class GridTestCurrency
     }
 }
 
-/** Scripts TackQuote: `$capabilities`, `$layout` and `$problems` are its answers. */
+/** Scripts TackQuote: `$capabilities`, `$rules` and `$totals` are its answers. */
 class GridTestClient extends GridApiClient
 {
     public static ?array $capabilities = ['option_grid'];
     public static array $sent = [];
-    public static array $problems = [];
+    /** The seller's rules: by combination id, and for the whole grid. */
+    public static array $rules = [];
+    public static array $totals = [];
     public static bool $away = false;
     public static int $pings = 0;
 
@@ -170,15 +183,12 @@ class GridTestClient extends GridApiClient
         if (self::$away) {
             return 'Connection error';
         }
-        if (isset($body['lines'])) {
-            return ['status' => 'ok', 'answer' => ['lines' => [], 'problems' => self::$problems]];
-        }
         $cells = [];
         foreach ($body['variants'] as $i => $variant) {
-            $cells[] = ['id' => $variant['id'], 'row' => $i % 2, 'column' => intdiv($i, 2), 'group' => null, 'label' => $variant['name'], 'min' => 1, 'step' => 1, 'max' => null, 'unitPrice' => 0.01, 'accountPrice' => true];
+            $cells[] = (self::$rules[$variant['id']] ?? []) + ['id' => $variant['id'], 'row' => $i % 2, 'column' => intdiv($i, 2), 'group' => null, 'label' => $variant['name'], 'min' => 1, 'step' => 1, 'max' => null, 'unitPrice' => 0.01, 'accountPrice' => true];
         }
 
-        return ['status' => 'ok', 'grid' => ['kind' => 'grid', 'cells' => $cells, 'breaks' => 'each']];
+        return ['status' => 'ok', 'grid' => ['kind' => 'grid', 'cells' => $cells, 'breaks' => 'each'] + self::$totals];
     }
 }
 
@@ -218,7 +228,8 @@ function gridWorld(array $config = [], array $post = [], bool $logged = false): 
 {
     GridTestClient::$capabilities = ['option_grid'];
     GridTestClient::$sent = [];
-    GridTestClient::$problems = [];
+    GridTestClient::$rules = GridTestClient::$totals = [];
+    array_map('unlink', glob(DIR_CACHE . 'tackquotes_asked_*') ?: []);
     GridTestClient::$away = false;
     GridTestClient::$pings = 0;
     RecordingApiClient::$calls = [];
@@ -449,10 +460,11 @@ check('the minimum counts all options, and what the cart holds', function () {
 
 check('the seller\'s rule speaks first, and prices still answer while TackQuote is away', function () {
     $registry = gridWorld(['config_stock_display' => 1]);
-    GridTestClient::$problems = [['id' => S_RED, 'code' => 'ORDER_MULTIPLE', 'message' => 'x', 'limit' => 6, 'blocks' => 'all']];
+    GridTestClient::$rules = [S_RED => ['min' => 6, 'step' => 6]];
+    gridAsk($registry, 'grid');
     $got = gridAsk($registry, 'check', [S_RED => 45, M_RED => 45])['data']['problems'];
     assertSame([[S_RED, 'ORDER_MULTIPLE'], [M_RED, 'INSUFFICIENT_STOCK']], array_map(static fn ($p) => [$p['id'], $p['code']], $got), 'one for each box');
-    assertSame([['id' => S_RED, 'quantity' => 45], ['id' => M_RED, 'quantity' => 45]], end(GridTestClient::$sent)[2]['lines'], 'lines sent');
+    $registry = gridWorld();
     GridTestClient::$away = true;
     assertSame([[S_RED, 48, 96]], gridLines(gridAsk($registry, 'check', [S_RED => 2])), 'away');
 });
@@ -533,6 +545,72 @@ check('the layout is kept until the options change', function () {
     $registry->get('model_catalog_product')->options[1]['product_option_value'][1]['name'] = 'Navy';
     gridAsk($registry, 'grid');
     assertSame(2, count(GridTestClient::$sent), 'asked again');
+});
+
+/** The kept layout is past its time. */
+function gridExpire(Registry $registry): void
+{
+    $cache = $registry->get('cache');
+    $key = 'tackquotes.grid.0-' . (int) $registry->get('config')->get('config_language_id') . '-42';
+    $cache->set($key, ['until' => 1] + $cache->get($key));
+}
+
+function gridTold(Registry $registry, array $units): array
+{
+    return array_map(static fn ($p) => [$p['id'], $p['code'], $p['limit'] ?? null, $p['use'] ?? null], gridAsk($registry, 'check', $units)['data']['problems']);
+}
+
+check('typed numbers never reach TackQuote: the kept layout holds the seller\'s rules', function () {
+    $registry = gridWorld(['config_stock_checkout' => 1]);
+    GridTestClient::$rules = [S_RED => ['min' => 12, 'step' => 6, 'max' => 18]];
+    gridAsk($registry, 'grid');
+    assertSame([[S_RED, 'ORDER_MULTIPLE', 6, 12]], gridTold($registry, [S_RED => 5]), 'step');
+    assertSame([[S_RED, 'MIN_ORDER_QTY', 12, 12]], gridTold($registry, [S_RED => 6]), 'smallest');
+    assertSame([[S_RED, 'MAX_ORDER_QTY', 18, 18]], gridTold($registry, [S_RED => 24]), 'largest');
+    assertSame([[S_RED, 'ORDER_MULTIPLE', 6, 18]], gridTold($registry, [S_RED => 20]), 'never above the largest');
+    assertSame([], gridTold($registry, [S_RED => 12, M_RED => 1]), 'fits');
+
+    $registry = gridWorld(['config_stock_checkout' => 1]);
+    GridTestClient::$totals = ['minTotal' => 4, 'maxTotal' => 10];
+    gridAsk($registry, 'grid');
+    assertSame([[null, 'MIN_PARENT_QTY', 4, null]], gridTold($registry, [S_RED => 1, M_RED => 2]), 'smallest total');
+    assertSame([[null, 'MAX_PARENT_QTY', 10, null]], gridTold($registry, [S_RED => 6, M_RED => 6]), 'largest total');
+    gridExpire($registry);
+    for ($i = 1; $i < 60; ++$i) {
+        gridTold($registry, [S_RED => $i]);
+    }
+    assertSame(1, count(GridTestClient::$sent), 'asked once, for the layout');
+    assertSame('MIN_PARENT_QTY', gridTold($registry, [S_RED => 1])[0][1], 'an old layout still speaks');
+
+    $registry = gridWorld();
+    gridTold($registry, [S_RED => 1]);
+    assertSame([], GridTestClient::$sent, 'not without a layout either');
+});
+
+check('a robot walking through products stops at 200 a day, and shoppers keep the layouts there are', function () {
+    $registry = gridWorld();
+    for ($i = 0; $i < 230; ++$i) {
+        $registry->get('model_catalog_product')->options[1]['product_option_value'][1]['name'] = 'Blue ' . $i;
+        gridAsk($registry, 'grid');
+    }
+    assertSame(200, count(GridTestClient::$sent), 'calls');
+
+    $registry = gridWorld();
+    gridAsk($registry, 'grid');
+    gridExpire($registry);
+    $file = glob(DIR_CACHE . 'tackquotes_asked_*')[0];
+    file_put_contents($file, json_encode(['day' => gmdate('Y-m-d'), 'asked' => 200]));
+    assertSame('ok', gridAsk($registry, 'grid')['data']['status'], 'the old layout');
+    assertSame(1, count(GridTestClient::$sent), 'not asked');
+    file_put_contents($file, json_encode(['day' => '2020-01-01', 'asked' => 200]));
+    gridAsk($registry, 'grid');
+    assertSame(2, count(GridTestClient::$sent), 'the next day');
+
+    $registry = gridWorld();
+    GridTestClient::$away = true;
+    gridAsk($registry, 'grid');
+    gridAsk($registry, 'grid');
+    assertSame(1, count(GridTestClient::$sent), 'no answer: not asked again on the next page');
 });
 
 check('the product page gets the element after its form, and keeps the form', function () {

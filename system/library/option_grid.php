@@ -897,15 +897,10 @@ class OptionGrid
 
     // ── Words ───────────────────────────────────────────────────────────────
 
-    /**
-     * English first, then the store's language over it: OpenCart has no fallback of its own
-     * (a key without a file comes back as the key), and shoppers must never read a key.
-     */
     private function say(string $key): string
     {
         if (!$this->worded) {
-            $this->registry->get('load')->language('extension/tack/module/option_grid', '', 'en-gb');
-            $this->registry->get('load')->language('extension/tack/module/option_grid');
+            Words::load($this->registry->get('load'), 'extension/tack/module/option_grid');
             $this->worded = true;
         }
 

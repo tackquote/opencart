@@ -34,6 +34,7 @@ use Opencart\System\Library\Extension\Tack\Connect;
 use Opencart\System\Library\Extension\Tack\GeneralForms;
 use Opencart\System\Library\Extension\Tack\QuoteOnly;
 use Opencart\System\Library\Extension\Tack\RegistrationForm;
+use Opencart\System\Library\Extension\Tack\Words;
 
 class Tackquotes extends Controller
 {
@@ -56,7 +57,7 @@ class Tackquotes extends Controller
      */
     public function index(): void
     {
-        $this->load->language('extension/tack/module/tackquotes');
+        Words::load($this->load, 'extension/tack/module/tackquotes');
 
         $this->document->setTitle($this->language->get('heading_title'));
 
@@ -94,7 +95,7 @@ class Tackquotes extends Controller
      */
     public function save(): void
     {
-        $this->load->language('extension/tack/module/tackquotes');
+        Words::load($this->load, 'extension/tack/module/tackquotes');
 
         $json = [];
 
@@ -175,7 +176,7 @@ class Tackquotes extends Controller
      */
     public function test(): void
     {
-        $this->load->language('extension/tack/module/tackquotes');
+        Words::load($this->load, 'extension/tack/module/tackquotes');
 
         $json = [];
 
@@ -258,7 +259,7 @@ class Tackquotes extends Controller
      */
     public function connect(): void
     {
-        $this->load->language('extension/tack/module/tackquotes');
+        Words::load($this->load, 'extension/tack/module/tackquotes');
 
         $json = [];
         if (!$this->user->hasPermission('modify', self::PERMISSION)) {
@@ -296,7 +297,7 @@ class Tackquotes extends Controller
      */
     public function callback(): void
     {
-        $this->load->language('extension/tack/module/tackquotes');
+        Words::load($this->load, 'extension/tack/module/tackquotes');
 
         if (!$this->user->hasPermission('modify', self::PERMISSION)) {
             $notice = ['type' => 'danger', 'text' => $this->language->get('error_permission')];
@@ -341,7 +342,7 @@ class Tackquotes extends Controller
      */
     public function disconnect(): void
     {
-        $this->load->language('extension/tack/module/tackquotes');
+        Words::load($this->load, 'extension/tack/module/tackquotes');
 
         $json = [];
         $apiKey = (string) $this->config->get('module_tackquotes_api_key');

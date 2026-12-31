@@ -161,6 +161,17 @@ class Language
     {
         return isset($this->strings[$key]);
     }
+
+    /** @return array<string, string> */
+    public function all(): array
+    {
+        return $this->strings;
+    }
+
+    public function set(string $key, string $value): void
+    {
+        $this->strings[$key] = $value;
+    }
 }
 
 class Url
@@ -315,8 +326,14 @@ class Loader
     {
     }
 
-    public function language(string $route): void
+    /** The store's language when it is not English: this extension has no file for it. */
+    public string $storeCode = 'en-gb';
+
+    public function language(string $route, string $prefix = '', string $code = ''): void
     {
+        if (($code ?: $this->storeCode) !== 'en-gb') { // As core's Language::load(): no file, no words, no error.
+            return;
+        }
         $this->languagesLoaded[] = $route;
         $this->registry->get('language')->load($this->langFile);
     }

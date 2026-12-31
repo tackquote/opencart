@@ -105,6 +105,7 @@ namespace Opencart\Catalog\Controller\Extension\Tack;
 
 use Opencart\System\Engine\Controller;
 use Opencart\System\Library\Extension\Tack\QuoteOnly;
+use Opencart\System\Library\Extension\Tack\Words;
 
 class Quotemode extends Controller
 {
@@ -170,7 +171,7 @@ class Quotemode extends Controller
      */
     public function blocked(): void
     {
-        $this->load->language('extension/tack/module/tackquotes');
+        Words::load($this->load, 'extension/tack/module/tackquotes');
 
         $this->response->addHeader('Content-Type: application/json');
         $this->response->setOutput((string) json_encode([
@@ -190,7 +191,7 @@ class Quotemode extends Controller
      */
     public function notice(): void
     {
-        $this->load->language('extension/tack/module/tackquotes');
+        Words::load($this->load, 'extension/tack/module/tackquotes');
 
         $this->document->setTitle($this->language->get('text_quote_only_heading'));
 

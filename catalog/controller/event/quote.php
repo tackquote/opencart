@@ -31,6 +31,7 @@ use Opencart\System\Engine\Controller;
 use Opencart\System\Library\Extension\Tack\ApiClient;
 use Opencart\System\Library\Extension\Tack\OptionGrid;
 use Opencart\System\Library\Extension\Tack\RegistrationForm;
+use Opencart\System\Library\Extension\Tack\Words;
 
 class Quote extends Controller
 {
@@ -188,7 +189,15 @@ class Quote extends Controller
      */
     private function renderControls(int $productId, bool $quoteOnly): string
     {
-        $this->load->language('extension/tack/module/tackquotes');
+        return Words::during(
+            $this->registry,
+            'extension/tack/module/tackquotes',
+            fn (): string => $this->controls($productId, $quoteOnly)
+        );
+    }
+
+    private function controls(int $productId, bool $quoteOnly): string
+    {
         $this->load->model('catalog/product');
 
         $product = $this->model_catalog_product->getProduct($productId);
@@ -262,8 +271,11 @@ class Quote extends Controller
             return;
         }
 
-        $this->load->language('extension/tack/module/tackquotes');
+        $output .= Words::during($this->registry, 'extension/tack/module/tackquotes', fn (): string => $this->drawer());
+    }
 
+    private function drawer(): string
+    {
         // Prefill for a logged-in customer, exactly as Magento's form prefills from
         // customerData. Guests get empty fields; nothing is invented.
         $customer = [
@@ -280,7 +292,7 @@ class Quote extends Controller
             $customer['telephone'] = (string) $this->customer->getTelephone();
         }
 
-        $output .= $this->load->view('extension/tack/quote/drawer', [
+        return (string) $this->load->view('extension/tack/quote/drawer', [
             // Read once here and handed to the JS, rather than re-derived in the browser.
             // The storefront script uses it for PRESENTATION ONLY — swapping a category
             // tile's cart button for an add-to-quote button. The refusal itself is

@@ -48,6 +48,7 @@ require $root . '/catalog/controller/module/tackquotes.php';
 require $root . '/catalog/controller/api/product.php';
 require $root . '/system/library/quote_only.php';
 require $root . '/system/library/quote_currency.php';
+require $root . '/system/library/words.php';
 require $root . '/system/library/option_grid.php';
 require $root . '/catalog/controller/option_grid.php';
 require $root . '/catalog/controller/quotemode.php';
@@ -1562,6 +1563,83 @@ check('the quote CTA is rendered as the PRIMARY action once the cart is gone', f
     assertSame(true, $data['tackquote_quote_only'] ?? null,
         'the template needs this to promote the request button from secondary to primary; '
             . 'with the cart gone it is not the alternative action, it is the only one');
+});
+
+/** No text of ours that reaches a page or an answer may be the bare key. */
+function rawKeys($value): array
+{
+    $found = [];
+    array_walk_recursive($value, static function ($text) use (&$found): void {
+        if (is_string($text) && preg_match('/^(text|button|error|entry|help|heading|tab|column)_[a-z0-9_]+$/D', $text)) {
+            $found[] = $text;
+        }
+    });
+
+    return $found;
+}
+
+check('a store in another language reads English where this extension has no file for it', function () {
+    [$event, $loader] = makeProductEvent();
+    $loader->storeCode = 'fr-fr';
+    renderProductPage($event);
+    [$route, $data, $output] = ['common/footer', [], ''];
+    $event->footer($route, $data, $output);
+    $texts = array_column($loader->viewCalls, 'data', 'route');
+    assertSame('Email', $texts['extension/tack/quote/drawer']['text_email'] ?? null, 'the drawer');
+    assertSame([], rawKeys($texts), 'raw keys on the page');
+
+    [$guard, $response, $registry] = makeGuard();
+    $registry->get('load')->storeCode = 'fr-fr';
+    $guard->blocked();
+    assertSame([], rawKeys(json_decode($response->output, true)), 'the cart refusal');
+
+    foreach (['quote', 'quoteList'] as $action) {
+        [$controller, $response] = makeStorefront(['email' => 'not an address']);
+        $controller->load->storeCode = 'fr-fr';
+        $controller->$action();
+        assertSame('A valid email address is required.', json_decode($response->output, true)['error'] ?? null, $action);
+    }
+
+    foreach (['save' => ['module_tackquotes_api_url' => 'x'], 'test' => []] as $action => $post) {
+        [$admin, $response] = makeController([], $post);
+        $admin->load->storeCode = 'fr-fr';
+        $admin->$action();
+        assertSame([], rawKeys(json_decode($response->output, true)), 'admin ' . $action);
+        assertTrue(strlen($response->output) > 20, 'admin ' . $action . ' answered');
+    }
+});
+
+check('a translation wins over the English under it', function () {
+    $load = new class {
+        public array $codes = [];
+
+        public function language(string $route, string $prefix = '', string $code = ''): void
+        {
+            $this->codes[] = $code;
+        }
+    };
+    \Opencart\System\Library\Extension\Tack\Words::load($load, 'extension/tack/module/tackquotes');
+    assertSame(['en-gb', ''], $load->codes, 'English first, the store\'s own language last');
+});
+
+check('every text of the extension is loaded with that fallback', function () {
+    $root = dirname(__DIR__);
+    foreach (['admin', 'catalog'] as $side) {
+        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root . '/' . $side . '/controller', \FilesystemIterator::SKIP_DOTS)) as $file) {
+            assertTrue(strpos((string) file_get_contents((string) $file), 'load->language(') === false, $file . ' loads its words without English');
+        }
+    }
+});
+
+check('the page around our piece keeps its own words', function () {
+    [$event, $loader] = makeProductEvent();
+    $language = $event->language;
+    $language->set('text_telephone', 'Téléphone');
+    renderProductPage($event);
+    [$route, $data, $output] = ['common/footer', [], ''];
+    $event->footer($route, $data, $output);
+    assertSame('Téléphone', $language->get('text_telephone'), 'OpenCart draws the contact page after its footer');
+    assertTrue($output !== '', 'the drawer was drawn');
 });
 
 check('quote-only overrides the "show beside Add to Cart" placement toggle', function () {

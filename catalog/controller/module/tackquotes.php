@@ -21,6 +21,7 @@ use Opencart\System\Library\Extension\Tack\ApiClient;
 use Opencart\System\Library\Extension\Tack\OptionGrid;
 use Opencart\System\Library\Extension\Tack\QuoteCurrency;
 use Opencart\System\Library\Extension\Tack\RegistrationForm;
+use Opencart\System\Library\Extension\Tack\Words;
 
 class Tackquotes extends Controller
 {
@@ -66,7 +67,15 @@ class Tackquotes extends Controller
             return '';
         }
 
-        $this->load->language('extension/tack/module/tackquotes');
+        return Words::during(
+            $this->registry,
+            'extension/tack/module/tackquotes',
+            fn (): string => $this->button($productId)
+        );
+    }
+
+    private function button(int $productId): string
+    {
         $this->load->model('catalog/product');
 
         $product = $this->model_catalog_product->getProduct($productId);
@@ -92,7 +101,7 @@ class Tackquotes extends Controller
      */
     public function quote(): void
     {
-        $this->load->language('extension/tack/module/tackquotes');
+        Words::load($this->load, 'extension/tack/module/tackquotes');
 
         $json = [];
 
@@ -149,7 +158,7 @@ class Tackquotes extends Controller
      */
     public function quoteList(): void
     {
-        $this->load->language('extension/tack/module/tackquotes');
+        Words::load($this->load, 'extension/tack/module/tackquotes');
 
         $json = [];
 

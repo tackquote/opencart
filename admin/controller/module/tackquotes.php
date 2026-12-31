@@ -702,6 +702,10 @@ class Tackquotes extends Controller
             'module_tackquotes_quote_list' => 1,
             // Add-to-quote buttons on category and search tiles.
             'module_tackquotes_listing_button' => 1,
+            // The size and color grid. Off by default: an update never changes a product
+            // page by itself.
+            'module_tackquotes_option_grid' => 0,
+            'module_tackquotes_grid_visitor_prices' => 1,
             // Bearer token for the INBOUND direction (TackQuote -> this store),
             // i.e. the catalog/order feed served by
             // catalog/controller/api/{product,order}.php. It is a different
@@ -809,6 +813,8 @@ class Tackquotes extends Controller
             'module_tackquotes_inline_button' => (int) ($this->request->post['module_tackquotes_inline_button'] ?? 0),
             'module_tackquotes_quote_list' => (int) ($this->request->post['module_tackquotes_quote_list'] ?? 0),
             'module_tackquotes_listing_button' => (int) ($this->request->post['module_tackquotes_listing_button'] ?? 0),
+            'module_tackquotes_option_grid' => (int) ($this->request->post['module_tackquotes_option_grid'] ?? 0),
+            'module_tackquotes_grid_visitor_prices' => (int) ($this->request->post['module_tackquotes_grid_visitor_prices'] ?? 1),
             'module_tackquotes_connector_token' => $connectorToken,
             // Quote-only mode. The scope and group list are normalised on the way IN as well
             // as on the way out, so a hand-crafted POST cannot store a scope the storefront

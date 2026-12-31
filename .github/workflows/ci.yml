@@ -35,6 +35,7 @@ jobs:
         run: |
           php tests/run.php
           node tests/return-page.mjs catalog/view/connect/return.html
+          node tests/option-grid-browser.test.js
 
       - name: Build release artifact(s)
         run: bash scripts/package.sh dist

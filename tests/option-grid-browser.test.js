@@ -1,0 +1,140 @@
+/**
+ * The grid's browser side: catalog/view/javascript/tack/option-grid.js (cart answers, colors,
+ * text, quote rows) and its rows on the quote list in quote-app.js, with a few stand-ins for
+ * the page.
+ *
+ * Mutations, each turns a check here red:
+ *   J1 cartOf().add(): treat "no answer" as refused (the shopper would add twice).
+ *   J2 quote-app.js sameRow(): compare the product only (two options become one row).
+ *   J3 quote-app.js submit(): send option rows as plain products (the option is lost).
+ *   J4 quote-app.js addItems(): write the list although it is over the cap.
+ *
+ * Run: node tests/option-grid-browser.test.js   (exit 0 = all passed)
+ */
+'use strict';
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const test = require('node:test');
+
+class El {
+  constructor() {
+    this.children = [];
+    this.on = {};
+    this.attrs = {};
+    this.value = '';
+    this.hidden = false;
+    this.disabled = false;
+    this.classList = { add() {}, remove() {}, toggle() {} };
+  }
+  setAttribute(name, value) {
+    this.attrs[name] = value;
+  }
+  getAttribute(name) {
+    return this.attrs[name] || null;
+  }
+  appendChild(child) {
+    this.children.push(child);
+  }
+  addEventListener(name, fn) {
+    this.on[name] = fn;
+  }
+  focus() {}
+}
+
+const js = (file) => path.join(__dirname, '../catalog/view/javascript/tack', file);
+global.window = {};
+global.document = { addEventListener() {}, readyState: 'loading' };
+const grid = require(js('option-grid.js'));
+
+test('the cart says what went in, what did not, and when it cannot tell', async () => {
+  let changed = 0;
+  const cart = (answer) => grid.cartOf('/cart', () => answer, () => { changed += 1; });
+  const lines = [{ id: '5:51,8:81', quantity: 2 }];
+
+  const added = await cart(Promise.resolve({ added: ['5:51,8:81'], refused: [], reasons: {} })).add(lines);
+  assert.deepEqual([added.added, added.unsure, changed], [['5:51,8:81'], false, 1]);
+
+  const refused = await cart(Promise.reject({ code: 'token' })).add(lines);
+  assert.deepEqual([refused.refused, refused.unsure, changed], [['5:51,8:81'], false, 1]);
+
+  const lost = await cart(Promise.reject(null)).add(lines);
+  assert.deepEqual([lost.refused, lost.unsure, changed], [[], true, 2]);
+});
+
+test("a page that is not the extension's answer is no answer", async () => {
+  global.fetch = () => Promise.resolve({ json: () => Promise.reject(new Error('<html>')) });
+  await assert.rejects(grid.post('/x', {}), (error) => error === null);
+  global.fetch = () => Promise.resolve({ json: () => Promise.resolve({ success: false, code: 'token' }) });
+  await assert.rejects(grid.post('/x', {}), (error) => error.code === 'token');
+});
+
+test('a typed box becomes a row that names its options', () => {
+  const rows = grid.rowsOf(
+    { name: 'Tee', model: 'TEE', grid: { currency: 'EUR' } },
+    '42',
+    [
+      { cell: { id: '5:51,8:81', label: 'S / Red' }, quantity: 3, unitPrice: 48 },
+      { cell: { id: '5:52,8:81', label: 'S / Blue' }, quantity: 1 },
+    ],
+    (amount, currency) => `${amount} ${currency}`
+  );
+  assert.deepEqual(rows, [
+    { productId: 42, option: '5:51,8:81', sku: 'TEE', name: 'Tee (S / Red)', price: '48 EUR', qty: 3 },
+    { productId: 42, option: '5:52,8:81', sku: 'TEE', name: 'Tee (S / Blue)', price: '', qty: 1 },
+  ]);
+});
+
+test('the quote list keeps options apart, refuses what does not fit, and sends each once', async () => {
+  const root = new El();
+  const found = {};
+  root.attrs['data-config'] = JSON.stringify({ submitUrl: '/quote', text: { errorListFull: 'Full' } });
+  root.querySelector = (selector) => (found[selector] = found[selector] || new El());
+  root.querySelectorAll = () => [];
+  const kept = {};
+  global.window = {
+    localStorage: {
+      getItem: (key) => kept[key] || null,
+      setItem: (key, value) => { kept[key] = value; },
+    },
+    addEventListener() {},
+    setTimeout: () => 0,
+  };
+  global.document = {
+    body: new El(),
+    addEventListener() {},
+    getElementById: (id) => (id === 'tackquote-app' ? root : null),
+    createElement: () => new El(),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  };
+  // A list written by 1.6.0 has no `option`: it is the product itself, as before.
+  kept.tack_quote_list = JSON.stringify([{ productId: 42, name: 'Tee', qty: 2 }]);
+  const sent = [];
+  global.fetch = (_, options) => {
+    sent.push(new URLSearchParams(options.body));
+    return Promise.resolve({ json: () => Promise.resolve({ success: 'Sent' }) });
+  };
+  require(js('quote-app.js'));
+  const list = window.TackQuoteList;
+  const row = (option, qty) => ({ productId: 42, option, sku: 'TEE', name: `Tee ${option}`, price: '', qty });
+  const saved = () => JSON.parse(kept.tack_quote_list).map((item) => [item.option, item.qty]);
+
+  assert.equal(list.add([row('8:81', 3), row('8:82', 1)]), true);
+  assert.equal(list.add([row('8:81', 2)]), true);
+  assert.deepEqual(saved(), [['', 2], ['8:81', 5], ['8:82', 1]]);
+
+  const many = Array.from({ length: 499 }, (_, i) => row(`9:${i + 1}`, 1));
+  assert.equal(list.add(many), false);
+  assert.equal(found['[data-tackquote-error]'].textContent, 'Full');
+  assert.equal(saved().length, 3, 'all or none');
+
+  found['#tackquote-email'].value = 'buyer@example.com';
+  found['[data-tackquote-submit]'].on.click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual([sent[0].get('items[0][product_id]'), sent[0].get('items[0][quantity]'), sent[0].get('items[1][product_id]')], ['42', '2', null]);
+  assert.deepEqual(JSON.parse(sent[0].get('option_items')), [
+    { product_id: 42, option: '8:81', quantity: 5 },
+    { product_id: 42, option: '8:82', quantity: 1 },
+  ]);
+  assert.deepEqual(saved(), []);
+});

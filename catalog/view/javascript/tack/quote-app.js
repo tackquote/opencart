@@ -25,6 +25,7 @@
 
   var STORAGE_KEY = 'tack_quote_list';
   var MAX_ITEMS = 50;      // Mirrors the server-side cap; keeps a runaway loop cheap.
+  var MAX_OPTION_ROWS = 500; // Rows from the size and color grid, also the server's cap.
   var MAX_QTY = 999999;
 
   var root = document.getElementById('tackquote-app');
@@ -73,13 +74,38 @@
       }
       out.push({
         productId: id,
+        // A row from the size and color grid names its options; '' is the product itself.
+        option: typeof row.option === 'string' ? row.option : '',
         sku: typeof row.sku === 'string' ? row.sku : '',
         name: typeof row.name === 'string' && row.name ? row.name : String(id),
         price: typeof row.price === 'string' ? row.price : '',
         qty: Math.min(MAX_QTY, Math.max(1, parseInt(row.qty, 10) || 1))
       });
       return out;
-    }, []).slice(0, MAX_ITEMS);
+    }, []).filter(withinCaps);
+  }
+
+  /**
+   * Keeps what the server takes: 50 products and 500 rows with options. A product's rows
+   * with options are one product together.
+   */
+  function withinCaps(row, index, list) {
+    var products = {};
+    var plain = 0;
+    var options = 0;
+    for (var i = 0; i <= index; i++) {
+      if (list[i].option) {
+        products[list[i].productId] = true;
+        options += 1;
+      } else {
+        plain += 1;
+      }
+    }
+    return plain + Object.keys(products).length <= MAX_ITEMS && options <= MAX_OPTION_ROWS;
+  }
+
+  function sameRow(row, item) {
+    return row.productId === item.productId && row.option === (item.option || '');
   }
 
   function writeList(list) {
@@ -92,35 +118,44 @@
   }
 
   function addItem(item) {
+    return addItems([item]);
+  }
+
+  /** All of them or, when the list has no room, none: the answer says which. */
+  function addItems(items) {
     var list = readList();
-    for (var i = 0; i < list.length; i++) {
-      if (list[i].productId === item.productId) {
-        list[i].qty = Math.min(MAX_QTY, list[i].qty + item.qty);
-        writeList(list);
-        return true;
+    items.forEach(function (item) {
+      var there = list.filter(function (row) {
+        return sameRow(row, item);
+      })[0];
+      if (there) {
+        there.qty = Math.min(MAX_QTY, there.qty + item.qty);
+        there.price = item.price || there.price;
+      } else {
+        item.option = item.option || '';
+        list.push(item);
       }
-    }
-    if (list.length >= MAX_ITEMS) {
+    });
+    if (list.length && !withinCaps(null, list.length - 1, list)) {
       return false;
     }
-    list.push(item);
     writeList(list);
     return true;
   }
 
-  function setQty(productId, qty) {
+  function setQty(item, qty) {
     var list = readList();
     for (var i = 0; i < list.length; i++) {
-      if (list[i].productId === productId) {
+      if (sameRow(list[i], item)) {
         list[i].qty = Math.min(MAX_QTY, Math.max(1, qty || 1));
       }
     }
     writeList(list);
   }
 
-  function removeItem(productId) {
+  function removeItem(item) {
     writeList(readList().filter(function (row) {
-      return row.productId !== productId;
+      return !sameRow(row, item);
     }));
   }
 
@@ -190,7 +225,7 @@
       qty.value = String(row.qty);
       qty.setAttribute('aria-label', 'Quantity');
       qty.addEventListener('change', function () {
-        setQty(row.productId, parseInt(qty.value, 10));
+        setQty(row, parseInt(qty.value, 10));
       });
       li.appendChild(qty);
 
@@ -200,7 +235,7 @@
       remove.setAttribute('aria-label', 'Remove');
       remove.innerHTML = '&times;';
       remove.addEventListener('click', function () {
-        removeItem(row.productId);
+        removeItem(row);
       });
       li.appendChild(remove);
 
@@ -323,10 +358,22 @@
         body.set(input.name, input.value.trim());
       }
     });
-    list.forEach(function (row, index) {
+    list.filter(function (row) {
+      return !row.option;
+    }).forEach(function (row, index) {
       body.set('items[' + index + '][product_id]', String(row.productId));
       body.set('items[' + index + '][quantity]', String(row.qty));
     });
+    // One text for the rows with options: as separate fields a full grid would pass PHP's
+    // max_input_vars and lose rows without a word.
+    var withOptions = list.filter(function (row) {
+      return row.option;
+    });
+    if (withOptions.length) {
+      body.set('option_items', JSON.stringify(withOptions.map(function (row) {
+        return { product_id: row.productId, option: row.option, quantity: row.qty };
+      })));
+    }
 
     els.submit.disabled = true;
     showError('');
@@ -442,7 +489,7 @@
         // product in the list if it is not already there, then jump straight to the form.
         var list = readList();
         var present = list.some(function (row) {
-          return row.productId === productId;
+          return sameRow(row, { productId: productId });
         });
         if (!present) {
           addItem({
@@ -645,6 +692,21 @@
       closePanel();
     }
   });
+
+  // For the size and color grid (option-grid.js): its rows go on this list.
+  window.TackQuoteList = {
+    add: function (items) {
+      var ok = addItems(items);
+      if (!ok) {
+        openPanel(1);
+        showError(text.errorListFull || '');
+      }
+      return ok;
+    },
+    open: function () {
+      openPanel(1);
+    }
+  };
 
   bindProductControls();
   bindTiles();

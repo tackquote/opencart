@@ -47,6 +47,8 @@ require $root . '/admin/controller/module/tackquotes.php';
 require $root . '/catalog/controller/module/tackquotes.php';
 require $root . '/catalog/controller/api/product.php';
 require $root . '/system/library/quote_only.php';
+require $root . '/system/library/option_grid.php';
+require $root . '/catalog/controller/option_grid.php';
 require $root . '/catalog/controller/quotemode.php';
 require $root . '/catalog/controller/event/quote.php';
 
@@ -2016,6 +2018,7 @@ check('the User-Agent names the version install.json declares, not a literal', f
 require __DIR__ . '/general-forms-test.php';
 require __DIR__ . '/connect-test.php';
 require __DIR__ . '/registration-form-test.php';
+require __DIR__ . '/option-grid-test.php';
 
 // ------------------------------------------------------------------------ result
 

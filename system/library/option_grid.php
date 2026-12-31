@@ -900,7 +900,7 @@ class OptionGrid
         return ['id' => $id, 'code' => $code, 'message' => $this->say('grid_problem_store_refused'), 'blocks' => $blocks] + $more;
     }
 
-    /** Why a box was not added, in one sentence without its full stop. */
+    /** Why a box was not added, in one sentence. */
     private function reason(array $problem): string
     {
         $keys = [
@@ -911,10 +911,10 @@ class OptionGrid
             'MIN_PARENT_QTY' => 'grid_problem_min_total',
         ];
 
-        return rtrim(strtr($this->say($keys[$problem['code']]), [
+        return strtr($this->say($keys[$problem['code']]), [
             '{limit}' => (string) ($problem['limit'] ?? ''),
             '{count}' => (string) ($problem['actual'] ?? ''),
-        ]), '.');
+        ]);
     }
 
     /**

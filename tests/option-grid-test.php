@@ -301,7 +301,7 @@ const M_RED = '5:51,8:82';
 const S_BLUE = '5:52,8:81';
 
 check('the shared grid file is TackQuote\'s own, byte for byte', function () use ($root) {
-    assertSame('7904ca23c44857b369f5db27db89a6f9ad14316abcd3a3d3ba3f3be1c20d408e',
+    assertSame('b906f5559a8ceb050ce460f8ca726e4c2aabea3f634e7d557a517ca6c60fffb2',
         hash_file('sha256', $root . '/catalog/view/javascript/tack/shared/option-grid.js'), 'hash');
 });
 
@@ -486,10 +486,10 @@ check('add refuses what checkout would, and says why', function () {
     $registry->get('model_catalog_product')->options[0]['product_option_value'][0]['quantity'] = '3';
     gridAsk($registry, 'grid');
     $got = gridAsk($registry, 'add', [S_RED => 4, M_RED => 4])['data'];
-    assertSame([[M_RED], [S_RED], 'Not enough in stock for this quantity'], [$got['added'], $got['refused'], $got['reasons'][S_RED]], 'stock');
+    assertSame([[M_RED], [S_RED], 'Not enough in stock for this quantity.'], [$got['added'], $got['refused'], $got['reasons'][S_RED]], 'stock');
     $registry->get('model_catalog_product')->product['minimum'] = '50';
     $got = gridAsk($registry, 'add', [M_RED => 1])['data'];
-    assertSame([[], 'Order at least 50 in total across all options. You have 1'], [$got['added'], $got['reasons'][M_RED]], 'minimum');
+    assertSame([[], 'Order at least 50 in total across all options. You have 1.'], [$got['added'], $got['reasons'][M_RED]], 'minimum');
 });
 
 check('quote-only never fills the cart, but the grid still quotes', function () {

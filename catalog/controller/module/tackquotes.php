@@ -19,6 +19,7 @@ namespace Opencart\Catalog\Controller\Extension\Tack\Module;
 use Opencart\System\Engine\Controller;
 use Opencart\System\Library\Extension\Tack\ApiClient;
 use Opencart\System\Library\Extension\Tack\OptionGrid;
+use Opencart\System\Library\Extension\Tack\QuoteCurrency;
 use Opencart\System\Library\Extension\Tack\RegistrationForm;
 
 class Tackquotes extends Controller
@@ -110,13 +111,7 @@ class Tackquotes extends Controller
             $product = $this->model_catalog_product->getProduct($productId);
 
             if ($product) {
-                $lineItems[] = [
-                    'sku' => $product['model'] ?? '',
-                    'name' => $product['name'] ?? ('Product ' . $productId),
-                    'quantity' => $quantity,
-                    'unitPrice' => (float) ($product['price'] ?? 0),
-                    'externalProductId' => (string) $productId,
-                ];
+                $lineItems[] = $this->productLine($product, $productId, $quantity);
             }
         }
 
@@ -211,13 +206,7 @@ class Tackquotes extends Controller
                     continue;
                 }
 
-                $lineItems[] = [
-                    'sku' => (string) ($product['model'] ?? ''),
-                    'name' => (string) ($product['name'] ?? ('Product ' . $productId)),
-                    'quantity' => max(1, min(self::MAX_QUANTITY, $quantity)),
-                    'unitPrice' => (float) ($product['price'] ?? 0),
-                    'externalProductId' => (string) $productId,
-                ];
+                $lineItems[] = $this->productLine($product, $productId, max(1, min(self::MAX_QUANTITY, $quantity)));
             }
 
             foreach ($optionItems as $productId => $lines) {
@@ -326,7 +315,7 @@ class Tackquotes extends Controller
             }
         }
 
-        $currency = $this->activeCurrency();
+        $currency = (new QuoteCurrency($this->registry))->code();
         if ($currency !== '') {
             $payload['currency'] = $currency;
         }
@@ -400,20 +389,25 @@ class Tackquotes extends Controller
     }
 
     /**
-     * The prices in every payload are in the store's active currency, so the quote has to
-     * say which one. Resolution order mirrors OpenCart's own Startup\Currency controller:
-     * the session value is the active code, and `config_currency` is the store default when
-     * the session has none. Sent only when it looks like ISO 4217 alpha-3, so a
-     * misconfigured store falls back to the tenant's configured currency in TackQuote
-     * instead of receiving junk.
+     * One product on a quote request, priced in the currency the request names. In another
+     * currency it goes without `externalProductId` (QuoteCurrency::isStorePrice()); TackQuote
+     * still knows the product by its model.
+     *
+     * @param array<string, mixed> $product
+     *
+     * @return array<string, mixed>
      */
-    private function activeCurrency(): string
+    private function productLine(array $product, int $productId, int $quantity): array
     {
-        $currency = strtoupper(trim((string) ($this->session->data['currency']
-            ?? $this->config->get('config_currency')
-            ?? '')));
+        $currency = new QuoteCurrency($this->registry);
+        $line = [
+            'sku' => (string) ($product['model'] ?? ''),
+            'name' => (string) ($product['name'] ?? ('Product ' . $productId)),
+            'quantity' => $quantity,
+            'unitPrice' => $currency->price((float) ($product['price'] ?? 0)),
+        ];
 
-        return preg_match('/^[A-Z]{3}$/', $currency) ? $currency : '';
+        return $currency->isStorePrice() ? $line + ['externalProductId' => (string) $productId] : $line;
     }
 
     /**

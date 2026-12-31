@@ -326,7 +326,7 @@ class OptionGrid
             return null;
         }
         $counted = array_sum($lines);
-        $rate = (float) $this->registry->get('currency')->getValue($this->currencyCode());
+        $currency = new QuoteCurrency($this->registry);
         $out = [];
         foreach ($lines as $id => $quantity) {
             if (!isset($options['combinations'][$id])) {
@@ -338,7 +338,7 @@ class OptionGrid
                 'sku' => self::plain($product['model'] ?? '', 128),
                 'name' => self::plain(($product['name'] ?? '') . ' (' . $combination['name'] . ')', 500),
                 'quantity' => $quantity,
-                'unitPrice' => round($price * ($rate > 0 ? $rate : 1.0), 4),
+                'unitPrice' => $currency->price($price),
             ];
         }
 

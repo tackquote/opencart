@@ -47,6 +47,7 @@ require $root . '/admin/controller/module/tackquotes.php';
 require $root . '/catalog/controller/module/tackquotes.php';
 require $root . '/catalog/controller/api/product.php';
 require $root . '/system/library/quote_only.php';
+require $root . '/system/library/quote_currency.php';
 require $root . '/system/library/option_grid.php';
 require $root . '/catalog/controller/option_grid.php';
 require $root . '/catalog/controller/quotemode.php';
@@ -68,6 +69,7 @@ use Tack\Test\Session;
 use Tack\Test\SettingModel;
 use Tack\Test\Url;
 use Tack\Test\User;
+use Tack\Test\Currency;
 use Tack\Test\Customer;
 use Tack\Test\EventModel;
 use Opencart\Catalog\Controller\Extension\Tack\Quotemode;
@@ -982,6 +984,7 @@ function makeStorefront(array $post, ?object $cache = null): array
     $registry->set('language', new Language());
     $registry->set('url', new Url());
     $registry->set('session', new Session());
+    $registry->set('currency', new Currency(['EUR' => 1.0, 'USD' => 1.0837]));
     $registry->set('model_catalog_product', new ProductModel());
     $registry->set(
         'load',
@@ -1041,6 +1044,38 @@ check('quoteList() sends the buyer identity AS FIELDS, not smuggled into the not
         );
     }
 });
+
+/** [currency, [unitPrice, externalProductId or null] of each line] as sent for this session currency. */
+function sentMoney(string $action, ?string $session): array
+{
+    [$controller] = makeStorefront([
+        'email' => 'anon@acme-example.com',
+        'product_id' => '7',
+        'quantity' => '2',
+        'items' => [['product_id' => '7', 'quantity' => '2']],
+    ]);
+    if ($session !== null) {
+        $controller->session->data['currency'] = $session;
+    }
+    $controller->$action();
+    $payload = sentPayload();
+
+    return [$payload['currency'] ?? null, array_map(
+        static fn (array $line): array => [$line['unitPrice'], $line['externalProductId'] ?? null],
+        $payload['lineItems']
+    )];
+}
+
+foreach (['quote', 'quoteList'] as $action) {
+    check($action . '() sends a price and the currency it is in', function () use ($action) {
+        assertSame(['EUR', [[12.5, '7']]], sentMoney($action, null), 'no currency chosen: the store default');
+        assertSame(['EUR', [[12.5, '7']]], sentMoney($action, 'EUR'), 'the store default chosen');
+        // 12.5 x 1.0837. Without the product id: TackQuote would write 13.5463 over the
+        // synced product, whose price is in EUR.
+        assertSame(['USD', [[13.5463, null]]], sentMoney($action, 'USD'), 'a second currency');
+        assertSame(['EUR', [[12.5, '7']]], sentMoney($action, 'GBP'), 'a currency the store does not have');
+    });
+}
 
 check('quoteList() OMITS an identity field the shopper left blank', function () {
     [$controller] = makeStorefront([

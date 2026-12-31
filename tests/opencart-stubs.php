@@ -177,6 +177,20 @@ class Session
     public array $data = ['user_token' => 'test-token-0123456789abcdef'];
 }
 
+/** system/library/cart/currency.php: a code the store does not have is worth 0. */
+class Currency
+{
+    /** @param array<string, float> $values */
+    public function __construct(private array $values)
+    {
+    }
+
+    public function getValue(string $currency): float
+    {
+        return $this->values[$currency] ?? 0;
+    }
+}
+
 class Document
 {
     public string $title = '';

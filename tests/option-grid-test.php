@@ -587,24 +587,38 @@ check('typed numbers never reach TackQuote: the kept layout holds the seller\'s 
     assertSame([], GridTestClient::$sent, 'not without a layout either');
 });
 
-check('a robot walking through products stops at 200 a day, and shoppers keep the layouts there are', function () {
+check('a robot walking through products stops at 60 calls in five minutes, and shoppers keep the layouts there are', function () {
     $registry = gridWorld();
-    for ($i = 0; $i < 230; ++$i) {
+    for ($i = 0; $i < 90; ++$i) {
         $registry->get('model_catalog_product')->options[1]['product_option_value'][1]['name'] = 'Blue ' . $i;
         gridAsk($registry, 'grid');
     }
-    assertSame(200, count(GridTestClient::$sent), 'calls');
+    assertSame(60, count(GridTestClient::$sent), 'calls');
 
     $registry = gridWorld();
     gridAsk($registry, 'grid');
     gridExpire($registry);
     $file = glob(DIR_CACHE . 'tackquotes_asked_*')[0];
-    file_put_contents($file, json_encode(['day' => gmdate('Y-m-d'), 'asked' => 200]));
+    file_put_contents($file, json_encode(['until' => time() + 60, 'asked' => 60]));
     assertSame('ok', gridAsk($registry, 'grid')['data']['status'], 'the old layout');
     assertSame(1, count(GridTestClient::$sent), 'not asked');
-    file_put_contents($file, json_encode(['day' => '2020-01-01', 'asked' => 200]));
+    file_put_contents($file, json_encode(['until' => time(), 'asked' => 60]));
     gridAsk($registry, 'grid');
-    assertSame(2, count(GridTestClient::$sent), 'the next day');
+    assertSame(2, count(GridTestClient::$sent), 'after the five minutes');
+    $kept = $registry->get('cache')->get('tackquotes.grid.0-' . (int) $registry->get('config')->get('config_language_id') . '-42');
+    assertTrue(abs($kept['until'] - time() - 1800) < 5, 'a layout is kept 30 minutes');
+
+    gridExpire($registry);
+    $cache = $registry->get('cache');
+    $key = 'tackquotes.gridsupport.' . substr(hash('sha256', 'https://api.tackquote.com/v1|sk_live_grid'), 0, 32);
+    $cache->set($key, ['until' => 1] + $cache->get($key));
+    GridTestClient::$away = true;
+    GridTestClient::$capabilities = null;
+    $pings = GridTestClient::$pings;
+    for ($i = 0; $i < 3; ++$i) {
+        assertSame('ok', gridAsk($registry, 'grid')['data']['status'] ?? null, 'TackQuote away: the old layout stays in use');
+    }
+    assertSame([$pings + 1, 3], [GridTestClient::$pings, count(GridTestClient::$sent)], 'and is asked for once');
 
     $registry = gridWorld();
     GridTestClient::$away = true;

@@ -36,18 +36,19 @@ class OptionGrid
     public const MAX_QUANTITY = 100000;
 
     /**
-     * Every call counts toward the seller's monthly TackQuote allowance, so TackQuote is asked
-     * about the PRODUCT, never about what a shopper types. A product changed here is asked
+     * Any visitor can open the grid, so TackQuote is asked about the PRODUCT, never about what
+     * a shopper types. A product changed here is asked
      * about again at once; a rule changed in TackQuote shows within TTL_LAYOUT.
      */
     private const TTL_SUPPORTED = 3600;
-    private const TTL_LAYOUT = 43200;
+    private const TTL_LAYOUT = 1800;
     /** Seconds until asking again: after "no grid route here", and after no answer. */
     private const TTL_UNSUPPORTED = 1800;
     private const TTL_FAILED = 300;
-    /** Layouts the whole store may ask for in a day, whoever causes it. */
-    private const ASKS_A_DAY = 200;
-    /** Seconds an old layout stays at hand for when TackQuote cannot be asked. */
+    /** Layouts the whole store may ask for, whoever causes it, in so many seconds. */
+    private const ASKS = 60;
+    private const ASKS_SECONDS = 300;
+    /** Seconds an old answer stays at hand for when TackQuote cannot be asked. */
     private const TTL_OLD = 2592000;
 
     /** `<product_option_id>:<product_option_value_id>`, comma joined, by option id. */
@@ -82,20 +83,26 @@ class OptionGrid
 
     /**
      * Does this TackQuote have the grid route? Its ping says so. Asked once an hour,
-     * and every half hour while it is not there.
+     * and every half hour while it is not there. No answer at all changes nothing: a grid
+     * that was there stays.
      */
     public function isSupported(): bool
     {
         $cache = $this->registry->get('cache');
         $key = 'tackquotes.gridsupport.' . $this->account();
         $kept = is_object($cache) ? $cache->get($key) : null;
-        if (is_array($kept) && isset($kept['supported'])) {
+        if (is_array($kept) && isset($kept['supported']) && (int) ($kept['until'] ?? 0) > time()) {
             return (bool) $kept['supported'];
         }
         $capabilities = $this->client->capabilities();
-        $supported = is_array($capabilities) && in_array(self::CAPABILITY, $capabilities, true);
+        $supported = is_array($capabilities)
+            ? in_array(self::CAPABILITY, $capabilities, true)
+            : (bool) ($kept['supported'] ?? false);
         if (is_object($cache)) {
-            $cache->set($key, ['supported' => $supported], $supported ? self::TTL_SUPPORTED : self::TTL_UNSUPPORTED);
+            $cache->set($key, [
+                'supported' => $supported,
+                'until' => time() + (is_array($capabilities) && $supported ? self::TTL_SUPPORTED : self::TTL_UNSUPPORTED),
+            ], self::TTL_OLD);
         }
 
         return $supported;
@@ -428,7 +435,7 @@ class OptionGrid
     /**
      * The laid out grid with the seller's quantity rules, kept in OpenCart's cache for each
      * product, language and store. It holds no price, stock or person. An old one stays in
-     * use while TackQuote is away or was asked often enough today.
+     * use while TackQuote is away or was asked often enough just now.
      *
      * @param bool $mayAsk false: only what is kept, TackQuote is never asked
      *
@@ -463,7 +470,7 @@ class OptionGrid
 
     /**
      * Count one more question to TackQuote, or refuse it: a robot walking through every
-     * product must not use up the seller's allowance. Locked, so that many requests at once
+     * product must not flood it. Locked, so that many requests at once
      * are still counted one by one. Nowhere to count means not asking.
      */
     private static function countAsk(string $file): bool
@@ -474,13 +481,14 @@ class OptionGrid
         }
         flock($handle, LOCK_EX);
         $kept = json_decode((string) stream_get_contents($handle), true);
-        $day = gmdate('Y-m-d');
-        $asked = is_array($kept) && isset($kept['day'], $kept['asked']) && $kept['day'] === $day ? (int) $kept['asked'] : 0;
-        $may = $asked < self::ASKS_A_DAY;
+        if (!is_array($kept) || !isset($kept['until'], $kept['asked']) || (int) $kept['until'] <= time()) {
+            $kept = ['until' => time() + self::ASKS_SECONDS, 'asked' => 0];
+        }
+        $may = (int) $kept['asked'] < self::ASKS;
         if ($may) {
             ftruncate($handle, 0);
             rewind($handle);
-            fwrite($handle, (string) json_encode(['day' => $day, 'asked' => $asked + 1]));
+            fwrite($handle, (string) json_encode(['until' => $kept['until'], 'asked' => $kept['asked'] + 1]));
         }
         fclose($handle);
 

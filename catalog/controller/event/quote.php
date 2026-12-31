@@ -29,7 +29,9 @@ namespace Opencart\Catalog\Controller\Extension\Tack\Event;
 
 use Opencart\System\Engine\Controller;
 use Opencart\System\Library\Extension\Tack\ApiClient;
+use Opencart\System\Library\Extension\Tack\OptionGrid;
 use Opencart\System\Library\Extension\Tack\RegistrationForm;
+use Opencart\System\Library\Extension\Tack\Words;
 
 class Quote extends Controller
 {
@@ -49,6 +51,8 @@ class Quote extends Controller
         if (!$this->isActive()) {
             return;
         }
+
+        $this->placeGrid((int) ($data['product_id'] ?? ($this->request->get['product_id'] ?? 0)), $output);
 
         $quoteOnly = $this->quoteOnlyApplies();
 
@@ -138,6 +142,46 @@ class Quote extends Controller
     }
 
     /**
+     * Puts the size and color grid's empty element after the product's own form, when the
+     * seller turned the grid on and this product's options can be one. The form stays: it is
+     * what the shopper has if the grid cannot be drawn.
+     *
+     * After the form and not inside it, so nothing typed in the grid is posted with it.
+     * A theme without core's `id="button-cart"` in a form gets no grid.
+     */
+    private function placeGrid(int $productId, string &$output): void
+    {
+        if ($productId < 1 || !OptionGrid::isEnabled($this->config)) {
+            return;
+        }
+        $anchor = strpos($output, 'id="button-cart"');
+        $formEnd = $anchor === false ? false : strpos($output, '</form>', $anchor);
+        if ($formEnd === false) {
+            return;
+        }
+        $grid = $this->grid();
+        $product = $grid === null ? null : $grid->product($productId);
+        if ($product === null || !$grid->fits($product)) {
+            return;
+        }
+        $language = 'language=' . $this->config->get('config_language');
+        $formEnd += strlen('</form>');
+        $output = substr($output, 0, $formEnd) . $this->load->view('extension/tack/quote/option_grid', [
+            'tackquote_grid_product' => $productId,
+            'tackquote_grid_url' => $this->url->link('extension/tack/option_grid', $language, true),
+            'tackquote_grid_cart_url' => $this->url->link('checkout/cart', $language, true),
+            'tackquote_grid_cart_info' => $this->url->link('common/cart.info', $language, true),
+            'tackquote_asset_base' => 'extension/tack/catalog/view/',
+        ]) . substr($output, $formEnd);
+    }
+
+    /** The grid when it is on and TackQuote has it. A seam for the tests. */
+    protected function grid(): ?OptionGrid
+    {
+        return (new \Opencart\Catalog\Controller\Extension\Tack\OptionGrid($this->registry))->ready();
+    }
+
+    /**
      * Renders the product-page quote controls, or '' if the product cannot be read.
      *
      * Split out of productPage() because quote-only mode has a second call site: the
@@ -145,7 +189,15 @@ class Quote extends Controller
      */
     private function renderControls(int $productId, bool $quoteOnly): string
     {
-        $this->load->language('extension/tack/module/tackquotes');
+        return Words::during(
+            $this->registry,
+            'extension/tack/module/tackquotes',
+            fn (): string => $this->controls($productId, $quoteOnly)
+        );
+    }
+
+    private function controls(int $productId, bool $quoteOnly): string
+    {
         $this->load->model('catalog/product');
 
         $product = $this->model_catalog_product->getProduct($productId);
@@ -219,8 +271,11 @@ class Quote extends Controller
             return;
         }
 
-        $this->load->language('extension/tack/module/tackquotes');
+        $output .= Words::during($this->registry, 'extension/tack/module/tackquotes', fn (): string => $this->drawer());
+    }
 
+    private function drawer(): string
+    {
         // Prefill for a logged-in customer, exactly as Magento's form prefills from
         // customerData. Guests get empty fields; nothing is invented.
         $customer = [
@@ -237,7 +292,7 @@ class Quote extends Controller
             $customer['telephone'] = (string) $this->customer->getTelephone();
         }
 
-        $output .= $this->load->view('extension/tack/quote/drawer', [
+        return (string) $this->load->view('extension/tack/quote/drawer', [
             // Read once here and handed to the JS, rather than re-derived in the browser.
             // The storefront script uses it for PRESENTATION ONLY — swapping a category
             // tile's cart button for an add-to-quote button. The refusal itself is
@@ -278,6 +333,7 @@ class Quote extends Controller
             'button_view_quote' => $this->language->get('button_view_quote'),
             'error_email' => $this->language->get('error_email'),
             'error_empty_list' => $this->language->get('error_empty_list'),
+            'error_list_full' => $this->language->get('error_list_full'),
         ]);
     }
 

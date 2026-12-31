@@ -21,6 +21,12 @@
   --tq-radius: 10px;
 }
 
+/* ── Size and color grid: the shared script brings its own styles ───────────────────── */
+.tackquote-option-grid {
+  clear: both;
+  margin: 24px 0;
+}
+
 /* ── Floating launcher ─────────────────────────────────────────────────────────────── */
 .tackquote-fab {
   position: fixed;

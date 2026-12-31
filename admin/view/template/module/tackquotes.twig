@@ -31,6 +31,9 @@
     {% if connect_notice %}
       <div class="alert alert-{{ connect_notice.type|e('html_attr') }}" role="status" id="tackquote-connect-notice">{{ connect_notice.text|e }}</div>
     {% endif %}
+    {% if option_grid_needs_key %}
+      <div class="alert alert-warning" role="status" id="tackquote-option-grid-notice">{{ text_option_grid_needs_key|e }}</div>
+    {% endif %}
 
     <div class="card">
       <div class="card-header"><i class="fa-solid fa-pencil"></i> {{ text_edit }}</div>
@@ -138,6 +141,26 @@
                 <option value="0" {% if not module_tackquotes_listing_button %}selected{% endif %}>{{ text_disabled }}</option>
               </select>
               <div class="form-text">{{ entry_listing_button_help }}</div>
+            </div>
+          </div>
+          <div class="mb-3 row">
+            <label class="col-sm-2 col-form-label" for="input-option-grid">{{ entry_option_grid }}</label>
+            <div class="col-sm-10">
+              <select name="module_tackquotes_option_grid" id="input-option-grid" class="form-select">
+                <option value="1" {% if module_tackquotes_option_grid %}selected{% endif %}>{{ text_enabled }}</option>
+                <option value="0" {% if not module_tackquotes_option_grid %}selected{% endif %}>{{ text_disabled }}</option>
+              </select>
+              <div class="form-text">{{ entry_option_grid_help }}</div>
+            </div>
+          </div>
+          <div class="mb-3 row">
+            <label class="col-sm-2 col-form-label" for="input-grid-visitor-prices">{{ entry_grid_visitor_prices }}</label>
+            <div class="col-sm-10">
+              <select name="module_tackquotes_grid_visitor_prices" id="input-grid-visitor-prices" class="form-select">
+                <option value="1" {% if module_tackquotes_grid_visitor_prices %}selected{% endif %}>{{ text_enabled }}</option>
+                <option value="0" {% if not module_tackquotes_grid_visitor_prices %}selected{% endif %}>{{ text_disabled }}</option>
+              </select>
+              <div class="form-text">{{ entry_grid_visitor_prices_help }}</div>
             </div>
           </div>
           {# ── Quote-only / B2B catalog mode ─────────────────────────────────────────────
@@ -290,6 +313,7 @@
     var body = new URLSearchParams();
     body.set('module_tackquotes_api_url', document.getElementById('input-api-url').value);
     body.set('module_tackquotes_api_key', document.getElementById('input-api-key').value);
+    body.set('module_tackquotes_option_grid', document.getElementById('input-option-grid').value);
 
     fetch('{{ test_action }}', {
       method: 'post',

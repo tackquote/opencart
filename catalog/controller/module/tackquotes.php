@@ -18,12 +18,18 @@ namespace Opencart\Catalog\Controller\Extension\Tack\Module;
 
 use Opencart\System\Engine\Controller;
 use Opencart\System\Library\Extension\Tack\ApiClient;
+use Opencart\System\Library\Extension\Tack\OptionGrid;
+use Opencart\System\Library\Extension\Tack\QuoteCurrency;
 use Opencart\System\Library\Extension\Tack\RegistrationForm;
+use Opencart\System\Library\Extension\Tack\Words;
 
 class Tackquotes extends Controller
 {
     /** A quote list is a shopper's basket, not a bulk import. */
     private const MAX_LINE_ITEMS = 50;
+
+    /** Lines that name options (the size and color grid): every box of one full grid. */
+    private const MAX_OPTION_LINES = 500;
 
     /** Guards against a quantity that overflows DECIMAL(14,4) downstream. */
     private const MAX_QUANTITY = 999999;
@@ -61,7 +67,15 @@ class Tackquotes extends Controller
             return '';
         }
 
-        $this->load->language('extension/tack/module/tackquotes');
+        return Words::during(
+            $this->registry,
+            'extension/tack/module/tackquotes',
+            fn (): string => $this->button($productId)
+        );
+    }
+
+    private function button(int $productId): string
+    {
         $this->load->model('catalog/product');
 
         $product = $this->model_catalog_product->getProduct($productId);
@@ -87,7 +101,7 @@ class Tackquotes extends Controller
      */
     public function quote(): void
     {
-        $this->load->language('extension/tack/module/tackquotes');
+        Words::load($this->load, 'extension/tack/module/tackquotes');
 
         $json = [];
 
@@ -106,13 +120,7 @@ class Tackquotes extends Controller
             $product = $this->model_catalog_product->getProduct($productId);
 
             if ($product) {
-                $lineItems[] = [
-                    'sku' => $product['model'] ?? '',
-                    'name' => $product['name'] ?? ('Product ' . $productId),
-                    'quantity' => $quantity,
-                    'unitPrice' => (float) ($product['price'] ?? 0),
-                    'externalProductId' => (string) $productId,
-                ];
+                $lineItems[] = $this->productLine($product, $productId, $quantity);
             }
         }
 
@@ -135,8 +143,12 @@ class Tackquotes extends Controller
      * AJAX action for the multi-product quote list. Route:
      * extension/tack/module/tackquotes.quoteList
      *
-     * Accepts `items[N][product_id]` + `items[N][quantity]` and NOTHING ELSE about the
-     * products. Every price, name and SKU is re-read from the catalog here.
+     * Accepts `items[N][product_id]` + `items[N][quantity]`, and `option_items` for lines
+     * from the size and color grid, and NOTHING ELSE about the products. Every price, name
+     * and SKU is re-read from the catalog here.
+     *
+     * `option_items` is one JSON text, `[{product_id, option, quantity}]`: as separate fields
+     * a full grid would pass PHP's max_input_vars (1000) and lose lines without a word.
      *
      * That is the whole point of the split: the browser holds the list (so quoting never
      * touches the cart), but the browser is not trusted with money. An earlier design that
@@ -146,7 +158,7 @@ class Tackquotes extends Controller
      */
     public function quoteList(): void
     {
-        $this->load->language('extension/tack/module/tackquotes');
+        Words::load($this->load, 'extension/tack/module/tackquotes');
 
         $json = [];
 
@@ -157,19 +169,24 @@ class Tackquotes extends Controller
         $company = trim((string) ($this->request->post['company'] ?? ''));
         $telephone = trim((string) ($this->request->post['telephone'] ?? ''));
         $items = $this->request->post['items'] ?? [];
+        $optionItems = OptionGrid::parseItems($this->request->post['option_items'] ?? '');
 
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
             $json['error'] = $this->language->get('error_email');
         }
 
-        if (!$json && (!is_array($items) || !$items)) {
+        if (!$json && (!is_array($items) || (!$items && !$optionItems))) {
             $json['error'] = $this->language->get('error_empty_list');
         }
 
         // A list is a shopper's basket, not a bulk import: 50 lines is far past any real
         // quote and keeps a scripted loop from turning one request into a catalog dump.
-        if (!$json && count($items) > self::MAX_LINE_ITEMS) {
+        if (!$json && count($items) + count($optionItems) > self::MAX_LINE_ITEMS) {
             $json['error'] = $this->language->get('error_too_many');
+        }
+
+        if (!$json && array_sum(array_map('count', $optionItems)) > self::MAX_OPTION_LINES) {
+            $json['error'] = $this->language->get('error_too_many_options');
         }
 
         if (!$json && !$this->withinRateLimit()) {
@@ -198,16 +215,24 @@ class Tackquotes extends Controller
                     continue;
                 }
 
-                $lineItems[] = [
-                    'sku' => (string) ($product['model'] ?? ''),
-                    'name' => (string) ($product['name'] ?? ('Product ' . $productId)),
-                    'quantity' => max(1, min(self::MAX_QUANTITY, $quantity)),
-                    'unitPrice' => (float) ($product['price'] ?? 0),
-                    'externalProductId' => (string) $productId,
-                ];
+                $lineItems[] = $this->productLine($product, $productId, max(1, min(self::MAX_QUANTITY, $quantity)));
             }
 
-            if (!$lineItems) {
+            foreach ($optionItems as $productId => $lines) {
+                $grid = $this->optionGrid();
+                $product = $grid->product($productId);
+                $priced = $product === null ? null : $grid->quoteLines($product, $lines);
+
+                if ($priced === null) {
+                    // Said, not left out: the shopper chose it, and the quote would be short.
+                    $json['error'] = $this->language->get('error_option');
+                    break;
+                }
+
+                $lineItems = array_merge($lineItems, $priced);
+            }
+
+            if (!$json && !$lineItems) {
                 $json['error'] = $this->language->get('error_product');
             }
         }
@@ -299,7 +324,7 @@ class Tackquotes extends Controller
             }
         }
 
-        $currency = $this->activeCurrency();
+        $currency = (new QuoteCurrency($this->registry))->code();
         if ($currency !== '') {
             $payload['currency'] = $currency;
         }
@@ -350,6 +375,15 @@ class Tackquotes extends Controller
         );
     }
 
+    /** The store's own options and prices for lines from the size and color grid. */
+    private function optionGrid(): OptionGrid
+    {
+        return new OptionGrid($this->registry, $this->apiClient(
+            (string) $this->config->get('module_tackquotes_api_url'),
+            (string) $this->config->get('module_tackquotes_api_key')
+        ));
+    }
+
     /**
      * Seam so the outbound request is assertable without a network call.
      *
@@ -364,20 +398,25 @@ class Tackquotes extends Controller
     }
 
     /**
-     * The prices in every payload are in the store's active currency, so the quote has to
-     * say which one. Resolution order mirrors OpenCart's own Startup\Currency controller:
-     * the session value is the active code, and `config_currency` is the store default when
-     * the session has none. Sent only when it looks like ISO 4217 alpha-3, so a
-     * misconfigured store falls back to the tenant's configured currency in TackQuote
-     * instead of receiving junk.
+     * One product on a quote request, priced in the currency the request names. In another
+     * currency it goes without `externalProductId` (QuoteCurrency::isStorePrice()); TackQuote
+     * still knows the product by its model.
+     *
+     * @param array<string, mixed> $product
+     *
+     * @return array<string, mixed>
      */
-    private function activeCurrency(): string
+    private function productLine(array $product, int $productId, int $quantity): array
     {
-        $currency = strtoupper(trim((string) ($this->session->data['currency']
-            ?? $this->config->get('config_currency')
-            ?? '')));
+        $currency = new QuoteCurrency($this->registry);
+        $line = [
+            'sku' => (string) ($product['model'] ?? ''),
+            'name' => (string) ($product['name'] ?? ('Product ' . $productId)),
+            'quantity' => $quantity,
+            'unitPrice' => $currency->price((float) ($product['price'] ?? 0)),
+        ];
 
-        return preg_match('/^[A-Z]{3}$/', $currency) ? $currency : '';
+        return $currency->isStorePrice() ? $line + ['externalProductId' => (string) $productId] : $line;
     }
 
     /**

@@ -1,0 +1,11 @@
+{#
+  The empty element javascript/tack/option-grid.js fills with the size and color grid. If the
+  grid cannot be drawn the script removes it, and the product's own form is as it was.
+#}
+<div class="tackquote-option-grid"
+     data-tackquote-grid="{{ tackquote_grid_product }}"
+     data-url="{{ tackquote_grid_url|e('html_attr') }}"
+     data-cart-url="{{ tackquote_grid_cart_url|e('html_attr') }}"
+     data-cart-info="{{ tackquote_grid_cart_info|e('html_attr') }}"
+     data-script="{{ tackquote_asset_base }}javascript/tack/shared/option-grid.js"></div>
+<script src="{{ tackquote_asset_base }}javascript/tack/option-grid.js" defer></script>

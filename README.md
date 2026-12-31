@@ -44,6 +44,11 @@ exactly these names.
 > invariant from `scripts/package-integrations.sh`; that script is not part of this
 > repository — `scripts/package.sh` builds the artifacts here.)
 
+> **New in 1.7.0 (2027-01-01).** A size and color grid on products with options, off by default:
+> shoppers type a quantity for each option and add them all to the cart, or ask for one quote,
+> in one step. Visitors see your store's own prices unless you switch that off. It needs a
+> TackQuote server that offers the grid; without one the product page stays as it is.
+
 > **New in 1.6.0 (2026-12-24).** The quote form now asks for the company details and the
 > questions you require in TackQuote's buyer settings, so a request that needs them is no longer
 > refused. If a request still fails, the shopper sees one plain line instead of a technical
@@ -60,7 +65,7 @@ exactly these names.
 > has a **Connect with TackQuote** button. It sends you to TackQuote to sign in (or create a
 > workspace, with no email-confirmation step), you approve, and you land back on this page with
 > the extension's API key saved where a pasted key goes and tested. The key carries
-> `quotes:write` only, is named `OpenCart extension (Connect) - <store host>` in TackQuote under
+> `quotes:write`, and since the size and color grid `storefront:read` too; it is named `OpenCart extension (Connect) - <store host>` in TackQuote under
 > Settings > Developer > API Keys, and counts as one of your TackQuote plan's storefronts, all
 > stores and plugins together (the Free plan includes one, so it works on Free while it is your
 > only connected store). Pressing Connect again for the same store replaces its key. Pasting a
@@ -192,18 +197,23 @@ exactly these names.
 │   └── view/template/module/tackquotes.twig
 ├── catalog/
 │   ├── controller/module/tackquotes.php          storefront button + quote AJAX
+│   ├── controller/option_grid.php                the size and color grid's requests (1.7.0)
 │   ├── controller/quotemode.php                  quote-only mode ENFORCEMENT + blocked page
 │   ├── controller/event/quote.php                product-page / footer view events
 │   ├── controller/api/product.php                GET  …route=extension/tack/api/product.list
 │   ├── controller/api/order.php                  GET  …route=extension/tack/api/order.list
 │   │                                             POST …route=extension/tack/api/order.add
 │   ├── language/en-gb/module/tackquotes.php
+│   ├── language/en-gb/module/option_grid.php     the grid's words, to translate
+│   ├── view/javascript/tack/option-grid.js       hands the grid this store's data
+│   ├── view/javascript/tack/shared/option-grid.js  TackQuote's own grid file, do not edit
 │   └── view/template/
 │       ├── module/tackquotes.twig
-│       └── quote/{controls,drawer,blocked}.twig
+│       └── quote/{controls,drawer,blocked,option_grid}.twig
 └── system/library/
     ├── api_client.php                            store → TackQuote HTTP client
     ├── api_guard.php                             TackQuote → store auth/paging/JSON
+    ├── option_grid.php                           the grid: options, prices, stock, cart
     └── quote_only.php                            who is quote-only, in one place
 ```
 
@@ -253,7 +263,7 @@ Recorded so a future reader does not "fix" working code to match a doc bug:
   keeps its templates at `extension/opencart/catalog/view/template/module/`.
   This package follows the source.
 - Template **extension**: `.twig` on 4.0.x and 4.1.x, `.html` on master
-  (unreleased). This package ships `.twig` and declares 4.0.x/4.1.x
+  (1.7.0). This package ships `.twig` and declares 4.0.x/4.1.x
   compatibility accordingly; a future 4.2 will need the storefront/admin twig
   files renamed.
 
@@ -405,6 +415,54 @@ subscriptions taken out before the switch). The third-party ecosystem cannot be
 enumerated. The invariant that holds unconditionally is the one the feature is
 sold on: nothing new can enter the cart.
 
+## Size and color grid
+
+Not in a release yet. On a product with options, shoppers type a quantity for each option
+(sizes across, colors down) and add them all to the cart, or to the quote list, at once.
+
+**To use it:** Extensions > Modules > TackQuote > switch on **Size and color grid**. It is off
+until you do. The API key needs the `storefront:read` scope as well as `quotes:write`, and
+TackQuote must offer the grid: the extension asks its `ping` for `option_grid`, once an hour.
+If either is missing, the product page stays exactly as it is.
+
+**"Your API key does not have permission for it"** on the settings page: the key was made before
+the grid and has no `storefront:read`. Press **Connect with TackQuote** again to get a new key.
+If you paste keys yourself, you can also create a new one in TackQuote under Settings > Developer >
+API Keys with both permissions, *Quotes: Write* and *Storefront: Read*, paste it and save. Until
+then everything else keeps working with the old key.
+
+- **Prices are your store's own.** The cart charges OpenCart's prices, so the grid shows those:
+  option prices, quantity discounts, specials, tax and currency as your store works them out.
+  No price is asked of TackQuote.
+- **Quantity discounts count every option of the product together,** including what is already
+  in the cart. That is how OpenCart's own cart counts them; there is no setting for it.
+- **"Show grid prices to visitors"** is on by default. Switch it off and shoppers who are not
+  signed in see no price in the grid. Where your store hides prices until sign-in, the grid
+  does too.
+- **What checkout would refuse is said before it goes in the cart:** an option or product short
+  of stock (unless your store sells out of stock items) and the product's minimum quantity.
+  Rules you set in TackQuote (smallest quantity, step, largest) are checked too.
+- **Calls to TackQuote:** what shoppers type is checked in your store. TackQuote is only asked how a
+  product's options lie in the grid and for its quantity rules. The answer is kept 30 minutes, so a
+  rule you change in TackQuote shows within 30 minutes. Your store asks at most 60 times in five
+  minutes; a product past that shows its usual form until the next visit.
+- **Quote-only mode:** the grid stays, and only quotes.
+- **No SKU for an option.** OpenCart does not keep one, so a quote line carries the product's
+  model and the options in its name: `Work Tee (Size: S, Color: Red)`.
+- **No grid**, and the normal form as before, for a product with a text, file, date, time or
+  checkbox option; one sold by subscription; a variant of a master product; one with fewer than
+  2 or more than 500 combinations. An option that is not required is still chosen in every box;
+  a shopper who wants to leave it out uses the form.
+- **Where it appears:** after the product's own form. A theme without OpenCart's own
+  `button-cart` button inside a form shows no grid.
+- **Other extensions** that listen to `checkout/cart.add` are not told about units added from
+  the grid. It fills the cart directly, after its own checks.
+
+`catalog/view/javascript/tack/shared/option-grid.js` is a byte for byte copy of TackQuote's
+grid file; do not edit it here. `tests/option-grid-test.php` checks its hash. The grid's words
+are in `catalog/language/en-gb/module/option_grid.php`; copy that file to your language's folder
+to translate them. Until you do, the grid is in English.
+
 ## Registration policy, errors and lifecycle (1.6.0)
 
 - **Registration policy.** The request form renders the company details and questions the
@@ -445,6 +503,7 @@ zip -r dist/tack.ocmod.zip install.json admin catalog system
 
 ```
 php tests/run.php
+node tests/option-grid-browser.test.js
 ```
 
 No composer, no phpunit, no database, no store — OpenCart is not a composer

@@ -24,6 +24,7 @@ namespace Opencart\Admin\Controller\Extension\Tack\Module;
 use Opencart\System\Engine\Controller;
 use Opencart\System\Library\Extension\Tack\ApiClient;
 use Opencart\System\Library\Extension\Tack\GeneralForms;
+use Opencart\System\Library\Extension\Tack\Words;
 
 class TackquoteForm extends Controller
 {
@@ -41,7 +42,7 @@ class TackquoteForm extends Controller
      */
     public function index(): void
     {
-        $this->load->language('extension/tack/module/tackquote_form');
+        Words::load($this->load, 'extension/tack/module/tackquote_form');
         $this->document->setTitle($this->language->get('heading_title'));
 
         $token = 'user_token=' . $this->session->data['user_token'];
@@ -101,7 +102,7 @@ class TackquoteForm extends Controller
      */
     public function save(): void
     {
-        $this->load->language('extension/tack/module/tackquote_form');
+        Words::load($this->load, 'extension/tack/module/tackquote_form');
         $json = [];
 
         if (!$this->user->hasPermission('modify', self::PERMISSION)) {
@@ -260,7 +261,7 @@ class TackquoteForm extends Controller
      */
     protected function failureMessage(int $status, string $message): string
     {
-        $this->load->language('extension/tack/module/tackquote_form');
+        Words::load($this->load, 'extension/tack/module/tackquote_form');
         if ($status === 401) {
             return $this->language->get('error_list_key_rejected');
         }

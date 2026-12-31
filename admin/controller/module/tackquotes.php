@@ -32,8 +32,10 @@ use Opencart\System\Engine\Controller;
 use Opencart\System\Library\Extension\Tack\ApiClient;
 use Opencart\System\Library\Extension\Tack\Connect;
 use Opencart\System\Library\Extension\Tack\GeneralForms;
+use Opencart\System\Library\Extension\Tack\OptionGrid;
 use Opencart\System\Library\Extension\Tack\QuoteOnly;
 use Opencart\System\Library\Extension\Tack\RegistrationForm;
+use Opencart\System\Library\Extension\Tack\Words;
 
 class Tackquotes extends Controller
 {
@@ -56,7 +58,7 @@ class Tackquotes extends Controller
      */
     public function index(): void
     {
-        $this->load->language('extension/tack/module/tackquotes');
+        Words::load($this->load, 'extension/tack/module/tackquotes');
 
         $this->document->setTitle($this->language->get('heading_title'));
 
@@ -94,7 +96,7 @@ class Tackquotes extends Controller
      */
     public function save(): void
     {
-        $this->load->language('extension/tack/module/tackquotes');
+        Words::load($this->load, 'extension/tack/module/tackquotes');
 
         $json = [];
 
@@ -149,6 +151,12 @@ class Tackquotes extends Controller
             }
 
             $json['success'] = $this->language->get('text_success');
+            if ($this->gridLacksPermission(
+                rtrim($apiUrl, '/'),
+                $this->keepOrReplace('module_tackquotes_api_key')
+            )) {
+                $json['success'] .= ' ' . $this->language->get('text_option_grid_needs_key');
+            }
         }
 
         $this->response->addHeader('Content-Type: application/json');
@@ -175,7 +183,7 @@ class Tackquotes extends Controller
      */
     public function test(): void
     {
-        $this->load->language('extension/tack/module/tackquotes');
+        Words::load($this->load, 'extension/tack/module/tackquotes');
 
         $json = [];
 
@@ -221,6 +229,9 @@ class Tackquotes extends Controller
                     // Lane n10 G5: TackQuote accepts the key again, so the storefront
                     // buttons a revoked key hid come back.
                     RegistrationForm::clearKeyRevoked($this->registry->get('cache'), $apiKey);
+                    if ($this->gridLacksPermission($apiUrl, $apiKey)) {
+                        $json = ['warning' => $json['success'] . ' ' . $this->language->get('text_option_grid_needs_key')];
+                    }
                     break;
                 case ApiClient::CONNECTION_KEY_REJECTED:
                     $json['error'] = $this->language->get('error_test_key_rejected');
@@ -258,7 +269,7 @@ class Tackquotes extends Controller
      */
     public function connect(): void
     {
-        $this->load->language('extension/tack/module/tackquotes');
+        Words::load($this->load, 'extension/tack/module/tackquotes');
 
         $json = [];
         if (!$this->user->hasPermission('modify', self::PERMISSION)) {
@@ -296,7 +307,7 @@ class Tackquotes extends Controller
      */
     public function callback(): void
     {
-        $this->load->language('extension/tack/module/tackquotes');
+        Words::load($this->load, 'extension/tack/module/tackquotes');
 
         if (!$this->user->hasPermission('modify', self::PERMISSION)) {
             $notice = ['type' => 'danger', 'text' => $this->language->get('error_permission')];
@@ -341,7 +352,7 @@ class Tackquotes extends Controller
      */
     public function disconnect(): void
     {
-        $this->load->language('extension/tack/module/tackquotes');
+        Words::load($this->load, 'extension/tack/module/tackquotes');
 
         $json = [];
         $apiKey = (string) $this->config->get('module_tackquotes_api_key');
@@ -421,6 +432,17 @@ class Tackquotes extends Controller
         }
 
         return $detail !== '' && $detail !== $message ? $message . ' ' . $detail : $message;
+    }
+
+    /**
+     * Is the grid switched on in the posted form, with a key TackQuote says may not use it?
+     * Asked fresh, because the posted key can be another one than the saved key.
+     */
+    private function gridLacksPermission(string $apiUrl, string $apiKey): bool
+    {
+        return (int) ($this->request->post['module_tackquotes_option_grid'] ?? 0) === 1
+            && $apiKey !== ''
+            && OptionGrid::lacksPermission($this->connectionClient($apiUrl, $apiKey)->capabilities());
     }
 
     /**
@@ -702,6 +724,10 @@ class Tackquotes extends Controller
             'module_tackquotes_quote_list' => 1,
             // Add-to-quote buttons on category and search tiles.
             'module_tackquotes_listing_button' => 1,
+            // The size and color grid. Off by default: an update never changes a product
+            // page by itself.
+            'module_tackquotes_option_grid' => 0,
+            'module_tackquotes_grid_visitor_prices' => 1,
             // Bearer token for the INBOUND direction (TackQuote -> this store),
             // i.e. the catalog/order feed served by
             // catalog/controller/api/{product,order}.php. It is a different
@@ -763,6 +789,15 @@ class Tackquotes extends Controller
             $this->config->get('module_tackquotes_quote_only_groups')
         );
 
+        // The grid is on, and TackQuote says that only this key keeps it hidden: a key made
+        // before the grid has no `storefront:read`. Kept like the storefront's own answer.
+        $apiKey = (string) $this->config->get('module_tackquotes_api_key');
+        $data['option_grid_needs_key'] = OptionGrid::isEnabled($this->config) && $apiKey !== ''
+            && (new OptionGrid(
+                $this->registry,
+                $this->connectionClient((string) $this->config->get('module_tackquotes_api_url'), $apiKey)
+            ))->needsKey();
+
         $data['header'] = $this->load->controller('common/header');
         $data['column_left'] = $this->load->controller('common/column_left');
         $data['footer'] = $this->load->controller('common/footer');
@@ -809,6 +844,8 @@ class Tackquotes extends Controller
             'module_tackquotes_inline_button' => (int) ($this->request->post['module_tackquotes_inline_button'] ?? 0),
             'module_tackquotes_quote_list' => (int) ($this->request->post['module_tackquotes_quote_list'] ?? 0),
             'module_tackquotes_listing_button' => (int) ($this->request->post['module_tackquotes_listing_button'] ?? 0),
+            'module_tackquotes_option_grid' => (int) ($this->request->post['module_tackquotes_option_grid'] ?? 0),
+            'module_tackquotes_grid_visitor_prices' => (int) ($this->request->post['module_tackquotes_grid_visitor_prices'] ?? 1),
             'module_tackquotes_connector_token' => $connectorToken,
             // Quote-only mode. The scope and group list are normalised on the way IN as well
             // as on the way out, so a hand-crafted POST cannot store a scope the storefront

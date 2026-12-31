@@ -62,6 +62,7 @@ $_['entry_quote_list_help'] = 'Lets a buyer collect several products and request
 $_['entry_listing_button'] = 'Add-to-Quote on category tiles';
 $_['entry_option_grid'] = 'Size and color grid';
 $_['entry_option_grid_help'] = 'On a product with sizes, colors or other options to choose from, shoppers can type a quantity for each option and add them all to the cart, or to the quote list, at once. Prices are the ones your store charges. Products with a text, file, date or checkbox option, and products sold by subscription, keep the normal form.';
+$_['text_option_grid_needs_key'] = 'The size and color grid is switched on, but shoppers do not see it because your API key does not have permission for it. Press "Connect with TackQuote" again to get a new key. If you pasted a key yourself, you can also create a new one in TackQuote under Settings > Developer > API Keys with the permissions "Quotes: Write" and "Storefront: Read", paste it below and save. Everything else keeps working.';
 $_['entry_grid_visitor_prices'] = 'Show grid prices to visitors';
 $_['entry_grid_visitor_prices_help'] = 'Turn this off to hide prices in the grid until the shopper signs in. The rest of your store does not change.';
 $_['entry_listing_button_help'] = 'Adds a compact add-to-quote button beside the cart/wishlist/compare buttons on category and search results. Requires the quote list to be enabled.';

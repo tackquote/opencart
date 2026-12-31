@@ -31,6 +31,9 @@
     {% if connect_notice %}
       <div class="alert alert-{{ connect_notice.type|e('html_attr') }}" role="status" id="tackquote-connect-notice">{{ connect_notice.text|e }}</div>
     {% endif %}
+    {% if option_grid_needs_key %}
+      <div class="alert alert-warning" role="status" id="tackquote-option-grid-notice">{{ text_option_grid_needs_key|e }}</div>
+    {% endif %}
 
     <div class="card">
       <div class="card-header"><i class="fa-solid fa-pencil"></i> {{ text_edit }}</div>
@@ -310,6 +313,7 @@
     var body = new URLSearchParams();
     body.set('module_tackquotes_api_url', document.getElementById('input-api-url').value);
     body.set('module_tackquotes_api_key', document.getElementById('input-api-key').value);
+    body.set('module_tackquotes_option_grid', document.getElementById('input-option-grid').value);
 
     fetch('{{ test_action }}', {
       method: 'post',

@@ -714,3 +714,92 @@ check('save() keeps the two grid switches', function () {
     $saved = $model->writes[0]['values'];
     assertSame([1, 0], [$saved['module_tackquotes_option_grid'], $saved['module_tackquotes_grid_visitor_prices']], 'saved');
 });
+
+/** The admin controller with TackQuote's ping scripted. */
+class GridTestAdmin extends QuietTackquotes
+{
+    public static array $keys = [];
+
+    protected function connectionClient(string $apiUrl, string $apiKey): GridApiClient
+    {
+        self::$keys[] = $apiKey;
+
+        return new class($apiUrl, $apiKey) extends GridTestClient {
+            public function checkConnection(): array
+            {
+                return ['result' => self::CONNECTION_OK, 'message' => ''];
+            }
+        };
+    }
+}
+
+/** One admin action with a saved key and TackQuote's ping listing these. @return array [controller, response] */
+function gridAdmin(?array $capabilities, array $post = [], array $config = []): array
+{
+    gridWorld();
+    GridTestClient::$capabilities = $capabilities;
+    GridTestAdmin::$keys = [];
+
+    return makeController(['modify:' . ROUTE], $post, $config + [
+        'module_tackquotes_api_url' => 'https://api.tackquote.com/v1',
+        'module_tackquotes_api_key' => 'sk_live_grid',
+        'module_tackquotes_option_grid' => '1',
+    ], GridTestAdmin::class);
+}
+
+const NEEDS_KEY = ['lifecycle', 'option_grid_needs_key'];
+
+check('no grid in the store while only the key is in the way', function () {
+    $registry = gridWorld();
+    GridTestClient::$capabilities = NEEDS_KEY;
+    $grid = new OptionGrid($registry, new GridTestClient('https://api.tackquote.com/v1', 'sk_live_grid'));
+    assertSame([false, true], [$grid->isSupported(), $grid->needsKey()], 'hidden, and why');
+    assertSame(1, GridTestClient::$pings, 'asked once for both');
+    GridTestClient::$capabilities = null;
+    $key = 'tackquotes.gridsupport.' . substr(hash('sha256', 'https://api.tackquote.com/v1|sk_live_grid'), 0, 32);
+    $registry->get('cache')->set($key, ['until' => 1] + $registry->get('cache')->get($key));
+    assertSame([false, false], [$grid->isSupported(), $grid->needsKey()], 'nothing is said once TackQuote is away');
+});
+
+check('the settings page is told only when the key is what is missing', function () {
+    $told = static function (?array $capabilities, array $config = []): bool {
+        [$controller] = gridAdmin($capabilities, [], $config);
+
+        return (new ReflectionMethod(get_parent_class(QuietTackquotes::class), 'buildFormData'))->invoke($controller)['option_grid_needs_key'];
+    };
+    assertSame(true, $told(NEEDS_KEY), 'the key is missing a permission');
+    assertSame(false, $told(['lifecycle', 'option_grid']), 'the grid works');
+    assertSame(false, $told(['lifecycle']), 'an older TackQuote, or an ended subscription');
+    assertSame(false, $told(null), 'TackQuote is away');
+    assertSame(false, $told(NEEDS_KEY, ['module_tackquotes_option_grid' => '0']), 'the grid is off');
+    assertSame(0, GridTestClient::$pings, 'and TackQuote is not asked');
+    assertSame(false, $told(NEEDS_KEY, ['module_tackquotes_api_key' => '']), 'no key');
+    assertSame(0, GridTestClient::$pings, 'nor without a key');
+});
+
+check('Test connection and Save say it for the posted key', function () {
+    $post = ['module_tackquotes_api_url' => 'https://api.tackquote.com/v1', 'module_tackquotes_api_key' => 'sk_typed', 'module_tackquotes_option_grid' => '1'];
+    [$controller, $response] = gridAdmin(NEEDS_KEY, $post);
+    $controller->test();
+    $json = decodeJson($response);
+    assertTrue(strpos($json['warning'] ?? '', 'Press "Connect with TackQuote" again') !== false && !isset($json['success']), 'test');
+    assertSame(['sk_typed', 'sk_typed'], GridTestAdmin::$keys, 'the typed key is the one asked about');
+    [$controller, $response] = gridAdmin(NEEDS_KEY, $post);
+    $controller->save();
+    $success = decodeJson($response)['success'];
+    assertTrue(strpos($success, '"Quotes: Write" and "Storefront: Read"') !== false, 'save');
+    foreach ([[['option_grid'], $post], [null, $post], [NEEDS_KEY, ['module_tackquotes_option_grid' => '0'] + $post]] as [$capabilities, $posted]) {
+        [$controller, $response] = gridAdmin($capabilities, $posted);
+        $controller->test();
+        assertTrue(isset(decodeJson($response)['success']), 'test says nothing more');
+        [$controller, $response] = gridAdmin($capabilities, $posted);
+        $controller->save();
+        assertTrue(strpos(decodeJson($response)['success'], 'size and color grid') === false, 'save says nothing more');
+    }
+});
+
+check('the settings page shows the message, and Test connection sends the switch', function () {
+    $twig = file_get_contents(dirname(__DIR__) . '/admin/view/template/module/tackquotes.twig');
+    assertTrue(preg_match('/{% if option_grid_needs_key %}\s*<div class="alert alert-warning"[^>]*>{{ text_option_grid_needs_key\|e }}/', $twig) === 1, 'message');
+    assertTrue(strpos($twig, "body.set('module_tackquotes_option_grid', document.getElementById('input-option-grid').value)") !== false, 'switch');
+});

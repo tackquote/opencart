@@ -60,7 +60,7 @@ exactly these names.
 > has a **Connect with TackQuote** button. It sends you to TackQuote to sign in (or create a
 > workspace, with no email-confirmation step), you approve, and you land back on this page with
 > the extension's API key saved where a pasted key goes and tested. The key carries
-> `quotes:write` only, is named `OpenCart extension (Connect) - <store host>` in TackQuote under
+> `quotes:write`, and since the size and color grid `storefront:read` too; it is named `OpenCart extension (Connect) - <store host>` in TackQuote under
 > Settings > Developer > API Keys, and counts as one of your TackQuote plan's storefronts, all
 > stores and plugins together (the Free plan includes one, so it works on Free while it is your
 > only connected store). Pressing Connect again for the same store replaces its key. Pasting a
@@ -419,6 +419,12 @@ Not in a release yet. On a product with options, shoppers type a quantity for ea
 until you do. The API key needs the `storefront:read` scope as well as `quotes:write`, and
 TackQuote must offer the grid: the extension asks its `ping` for `option_grid`, once an hour.
 If either is missing, the product page stays exactly as it is.
+
+**"Your API key does not have permission for it"** on the settings page: the key was made before
+the grid and has no `storefront:read`. Press **Connect with TackQuote** again to get a new key.
+If you paste keys yourself, you can also create a new one in TackQuote under Settings > Developer >
+API Keys with both permissions, *Quotes: Write* and *Storefront: Read*, paste it and save. Until
+then everything else keeps working with the old key.
 
 - **Prices are your store's own.** The cart charges OpenCart's prices, so the grid shows those:
   option prices, quantity discounts, specials, tax and currency as your store works them out.

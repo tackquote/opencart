@@ -26,6 +26,9 @@ namespace Opencart\System\Library\Extension\Tack;
 class OptionGrid
 {
     public const CAPABILITY = 'option_grid';
+
+    /** Listed instead of CAPABILITY when only the API key is in the way: it lacks `storefront:read`. */
+    public const CAPABILITY_NEEDS_KEY = 'option_grid_needs_key';
     public const PATH = '/storefront-pricing/option-grid';
 
     /** The route's own bounds. */
@@ -88,24 +91,46 @@ class OptionGrid
      */
     public function isSupported(): bool
     {
+        return $this->support()['supported'];
+    }
+
+    /**
+     * Is the API key all that is missing? True only when TackQuote says so, never for no
+     * answer. For the settings page; the storefront shows no grid then.
+     */
+    public function needsKey(): bool
+    {
+        return $this->support()['needs_key'];
+    }
+
+    /** @param array<int, string>|null $capabilities what TackQuote's ping lists */
+    public static function lacksPermission(?array $capabilities): bool
+    {
+        return in_array(self::CAPABILITY_NEEDS_KEY, $capabilities ?? [], true)
+            && !in_array(self::CAPABILITY, $capabilities ?? [], true);
+    }
+
+    /** @return array{supported: bool, needs_key: bool} */
+    private function support(): array
+    {
         $cache = $this->registry->get('cache');
         $key = 'tackquotes.gridsupport.' . $this->account();
         $kept = is_object($cache) ? $cache->get($key) : null;
         if (is_array($kept) && isset($kept['supported']) && (int) ($kept['until'] ?? 0) > time()) {
-            return (bool) $kept['supported'];
+            return ['supported' => (bool) $kept['supported'], 'needs_key' => (bool) ($kept['needs_key'] ?? false)];
         }
         $capabilities = $this->client->capabilities();
         $supported = is_array($capabilities)
             ? in_array(self::CAPABILITY, $capabilities, true)
             : (bool) ($kept['supported'] ?? false);
+        $support = ['supported' => $supported, 'needs_key' => self::lacksPermission($capabilities)];
         if (is_object($cache)) {
-            $cache->set($key, [
-                'supported' => $supported,
+            $cache->set($key, $support + [
                 'until' => time() + (is_array($capabilities) && $supported ? self::TTL_SUPPORTED : self::TTL_UNSUPPORTED),
             ], self::TTL_OLD);
         }
 
-        return $supported;
+        return $support;
     }
 
     /**

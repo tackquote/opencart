@@ -32,6 +32,7 @@ use Opencart\System\Engine\Controller;
 use Opencart\System\Library\Extension\Tack\ApiClient;
 use Opencart\System\Library\Extension\Tack\Connect;
 use Opencart\System\Library\Extension\Tack\GeneralForms;
+use Opencart\System\Library\Extension\Tack\OptionGrid;
 use Opencart\System\Library\Extension\Tack\QuoteOnly;
 use Opencart\System\Library\Extension\Tack\RegistrationForm;
 use Opencart\System\Library\Extension\Tack\Words;
@@ -150,6 +151,12 @@ class Tackquotes extends Controller
             }
 
             $json['success'] = $this->language->get('text_success');
+            if ($this->gridLacksPermission(
+                rtrim($apiUrl, '/'),
+                $this->keepOrReplace('module_tackquotes_api_key')
+            )) {
+                $json['success'] .= ' ' . $this->language->get('text_option_grid_needs_key');
+            }
         }
 
         $this->response->addHeader('Content-Type: application/json');
@@ -222,6 +229,9 @@ class Tackquotes extends Controller
                     // Lane n10 G5: TackQuote accepts the key again, so the storefront
                     // buttons a revoked key hid come back.
                     RegistrationForm::clearKeyRevoked($this->registry->get('cache'), $apiKey);
+                    if ($this->gridLacksPermission($apiUrl, $apiKey)) {
+                        $json = ['warning' => $json['success'] . ' ' . $this->language->get('text_option_grid_needs_key')];
+                    }
                     break;
                 case ApiClient::CONNECTION_KEY_REJECTED:
                     $json['error'] = $this->language->get('error_test_key_rejected');
@@ -422,6 +432,17 @@ class Tackquotes extends Controller
         }
 
         return $detail !== '' && $detail !== $message ? $message . ' ' . $detail : $message;
+    }
+
+    /**
+     * Is the grid switched on in the posted form, with a key TackQuote says may not use it?
+     * Asked fresh, because the posted key can be another one than the saved key.
+     */
+    private function gridLacksPermission(string $apiUrl, string $apiKey): bool
+    {
+        return (int) ($this->request->post['module_tackquotes_option_grid'] ?? 0) === 1
+            && $apiKey !== ''
+            && OptionGrid::lacksPermission($this->connectionClient($apiUrl, $apiKey)->capabilities());
     }
 
     /**
@@ -767,6 +788,15 @@ class Tackquotes extends Controller
         $data['module_tackquotes_quote_only_groups'] = QuoteOnly::normaliseGroups(
             $this->config->get('module_tackquotes_quote_only_groups')
         );
+
+        // The grid is on, and TackQuote says that only this key keeps it hidden: a key made
+        // before the grid has no `storefront:read`. Kept like the storefront's own answer.
+        $apiKey = (string) $this->config->get('module_tackquotes_api_key');
+        $data['option_grid_needs_key'] = OptionGrid::isEnabled($this->config) && $apiKey !== ''
+            && (new OptionGrid(
+                $this->registry,
+                $this->connectionClient((string) $this->config->get('module_tackquotes_api_url'), $apiKey)
+            ))->needsKey();
 
         $data['header'] = $this->load->controller('common/header');
         $data['column_left'] = $this->load->controller('common/column_left');

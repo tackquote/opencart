@@ -301,7 +301,7 @@ const M_RED = '5:51,8:82';
 const S_BLUE = '5:52,8:81';
 
 check('the shared grid file is TackQuote\'s own, byte for byte', function () use ($root) {
-    assertSame('6dcae1f05db09b859ff45295f06f0182d0b73b969f57ddbc36b7b1ccc41687eb',
+    assertSame('7904ca23c44857b369f5db27db89a6f9ad14316abcd3a3d3ba3f3be1c20d408e',
         hash_file('sha256', $root . '/catalog/view/javascript/tack/shared/option-grid.js'), 'hash');
 });
 

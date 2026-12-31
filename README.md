@@ -44,6 +44,11 @@ exactly these names.
 > invariant from `scripts/package-integrations.sh`; that script is not part of this
 > repository — `scripts/package.sh` builds the artifacts here.)
 
+> **New in 1.7.0 (2027-01-01).** A size and color grid on products with options, off by default:
+> shoppers type a quantity for each option and add them all to the cart, or ask for one quote,
+> in one step. Visitors see your store's own prices unless you switch that off. It needs a
+> TackQuote server that offers the grid; without one the product page stays as it is.
+
 > **New in 1.6.0 (2026-12-24).** The quote form now asks for the company details and the
 > questions you require in TackQuote's buyer settings, so a request that needs them is no longer
 > refused. If a request still fails, the shopper sees one plain line instead of a technical
@@ -192,7 +197,7 @@ exactly these names.
 │   └── view/template/module/tackquotes.twig
 ├── catalog/
 │   ├── controller/module/tackquotes.php          storefront button + quote AJAX
-│   ├── controller/option_grid.php                the size and color grid's requests (unreleased)
+│   ├── controller/option_grid.php                the size and color grid's requests (1.7.0)
 │   ├── controller/quotemode.php                  quote-only mode ENFORCEMENT + blocked page
 │   ├── controller/event/quote.php                product-page / footer view events
 │   ├── controller/api/product.php                GET  …route=extension/tack/api/product.list
@@ -258,7 +263,7 @@ Recorded so a future reader does not "fix" working code to match a doc bug:
   keeps its templates at `extension/opencart/catalog/view/template/module/`.
   This package follows the source.
 - Template **extension**: `.twig` on 4.0.x and 4.1.x, `.html` on master
-  (unreleased). This package ships `.twig` and declares 4.0.x/4.1.x
+  (1.7.0). This package ships `.twig` and declares 4.0.x/4.1.x
   compatibility accordingly; a future 4.2 will need the storefront/admin twig
   files renamed.
 

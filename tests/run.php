@@ -46,6 +46,8 @@ require $root . '/system/library/registration_form.php';
 require $root . '/admin/controller/module/tackquotes.php';
 require $root . '/catalog/controller/module/tackquotes.php';
 require $root . '/catalog/controller/api/product.php';
+require $root . '/system/library/agreed_order.php';
+require $root . '/catalog/controller/api/order.php';
 require $root . '/system/library/quote_only.php';
 require $root . '/system/library/quote_currency.php';
 require $root . '/system/library/words.php';
@@ -759,6 +761,7 @@ check('an empty catalog returns cleanly rather than looping', function () {
     assertSame([], $json['products'], 'no products');
     assertSame(0, $json['total'], 'total 0');
     assertSame(false, $json['truncated'], 'an empty catalog is not truncated');
+    assertSame(['priced_orders'], $json['capabilities'], 'a sync learns what the extension can do');
     assertSame(1, count(dataQueries($db)), 'one read, which comes back empty');
 });
 
@@ -926,6 +929,14 @@ class RecordingApiClient extends \Opencart\System\Library\Extension\Tack\ApiClie
     /** Lane n10: when set, createQuoteRequest() fails with this [status, code, message]. */
     public static ?array $fail = null;
 
+    /** What the ping lists (null = no answer). Never a request from a test. */
+    public static ?array $capabilities = null;
+
+    public function capabilities(): ?array
+    {
+        return self::$capabilities;
+    }
+
     public function createQuoteRequest(array $payload)
     {
         self::$calls[] = $payload;
@@ -1077,6 +1088,15 @@ foreach (['quote', 'quoteList'] as $action) {
         assertSame(['EUR', [[12.5, '7']]], sentMoney($action, 'GBP'), 'a currency the store does not have');
     });
 }
+
+check('a line in a second currency names its product by storeProductId, once TackQuote takes it', function () {
+    foreach ([[null, null], [['lifecycle'], null], [['store_line_ids'], '7']] as [$capabilities, $expected]) {
+        RecordingApiClient::$capabilities = $capabilities;
+        sentMoney('quoteList', 'USD');
+        assertSame($expected, sentPayload()['lineItems'][0]['storeProductId'] ?? null, json_encode($capabilities));
+    }
+    RecordingApiClient::$capabilities = null;
+});
 
 check('quoteList() OMITS an identity field the shopper left blank', function () {
     [$controller] = makeStorefront([
@@ -2132,6 +2152,7 @@ require __DIR__ . '/general-forms-test.php';
 require __DIR__ . '/connect-test.php';
 require __DIR__ . '/registration-form-test.php';
 require __DIR__ . '/option-grid-test.php';
+require __DIR__ . '/priced-order-test.php';
 
 // ------------------------------------------------------------------------ result
 

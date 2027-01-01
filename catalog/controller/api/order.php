@@ -4,7 +4,9 @@
  *
  * Routes:
  *   GET  index.php?route=extension/tack/api/order.list&page=1&limit=50
- *   POST index.php?route=extension/tack/api/order.add
+ *   POST index.php?route=extension/tack/api/order.add      product and quantity, store prices
+ *   GET  index.php?route=extension/tack/api/order.capabilities
+ *   POST index.php?route=extension/tack/api/order.priced   an accepted quote at its agreed prices
  *
  * Store side of the contract in
  * `apps/api/src/modules/integrations/opencart/opencart.service.ts`
@@ -23,6 +25,7 @@
 namespace Opencart\Catalog\Controller\Extension\Tack\Api;
 
 use Opencart\System\Engine\Controller;
+use Opencart\System\Library\Extension\Tack\AgreedOrder;
 use Opencart\System\Library\Extension\Tack\ApiGuard;
 
 class Order extends Controller
@@ -162,10 +165,9 @@ class Order extends Controller
      * way the rest of OpenCart expects.
      *   https://github.com/opencart/opencart/blob/4.0.2.3/upload/catalog/model/checkout/order.php
      *
-     * Prices are ALWAYS taken from the store's own product rows. The request
-     * carries no prices and none would be honoured if it did — a store-side
-     * endpoint that let the caller name its own price would be a discount
-     * oracle for anyone who obtained the token.
+     * Prices here are ALWAYS the store's own product rows; the request carries none and
+     * none would be honoured. Kept as it is for a TackQuote that does not know
+     * `order.priced`, which places an accepted quote at its agreed prices.
      */
     public function add(): void
     {
@@ -321,13 +323,14 @@ class Order extends Controller
             ];
         }
 
-        $comment = html_entity_decode(
-            (string) ($this->request->post['comment'] ?? ''),
-            ENT_COMPAT,
-            'UTF-8'
-        );
+        // As OpenCart's Request cleaned it (`&lt;` for `<`): the admin prints an order's
+        // comment as it is stored, and this one can hold what a buyer typed.
+        $comment = (string) ($this->request->post['comment'] ?? '');
 
-        $order = $this->buildOrderData($email, $comment, $currency, $products, $subTotal);
+        $order = $this->buildOrderData($email, $this->buyerName(), $comment, $currency, $products, $subTotal, [
+            self::totalRow('sub_total', 'Sub-Total', $subTotal, 1),
+            self::totalRow('total', 'Total', $subTotal, 9),
+        ]);
 
         $this->load->model('checkout/order');
 
@@ -362,7 +365,7 @@ class Order extends Controller
             'total'         => number_format($subTotal * $rate, 4, '.', ''),
             'currency_code' => $currency['code'],
             'date_added'    => date('c'),
-            'comment'       => $comment,
+            'comment'       => html_entity_decode($comment, ENT_COMPAT, 'UTF-8'),
             'products'      => array_map(static function (array $product) use ($rate): array {
                 return [
                     'product_id' => $product['product_id'],
@@ -376,27 +379,396 @@ class Order extends Controller
     }
 
     /**
+     * GET …&route=extension/tack/api/order.capabilities
+     *
+     * What this extension can do for TackQuote: `{ "capabilities": ["priced_orders"] }`.
+     * An older extension has no such route and OpenCart answers 404, which TackQuote reads
+     * as "not there" and keeps to `order.add`.
+     */
+    public function capabilities(): void
+    {
+        if (!$this->authorize()) {
+            return;
+        }
+
+        ApiGuard::json($this->response, $this->request->server, 200, 'OK', [
+            'capabilities' => [AgreedOrder::CAPABILITY],
+        ]);
+    }
+
+    /**
+     * POST …&route=extension/tack/api/order.priced
+     *
+     * Places the order of an accepted quote at the prices the buyer accepted. JSON body:
+     *   { reference, customer: { email, firstName, lastName }, currency, note,
+     *     lines: [ { productId, option?, quantity, unitPrice, lineTotal } ],
+     *     discount, charges, shipping, tax, total }
+     * Amounts are text in the order's currency, prices without tax. `option` names the
+     * chosen options as the size and color grid does.
+     *
+     * Same token as every other route here, and nothing a shopper's browser can reach. The
+     * agreed prices are TackQuote's; what is for sale, its options, the currency and the
+     * sum are checked against this store, and an order that would not come to the agreed
+     * total is refused before anything is written, naming the line.
+     *
+     * 201 with the order (`options_missing` lists lines whose product needs an option that
+     * the quote does not name); 200 with the order already placed for this `reference`, so a
+     * request sent twice places one order; else `{ error, code, line }`.
+     */
+    public function priced(): void
+    {
+        if (!$this->authorize()) {
+            return;
+        }
+
+        if (($this->request->server['REQUEST_METHOD'] ?? '') !== 'POST') {
+            $this->fail(405, 'Method Not Allowed', 'method_not_allowed', 'order.priced requires POST.');
+
+            return;
+        }
+
+        $order = AgreedOrder::read(json_decode($this->rawBody(), true));
+
+        if (isset($order['error'])) {
+            $this->refuse(400, 'Bad Request', $order);
+
+            return;
+        }
+
+        $currency = $this->resolveCurrency($order['currency']);
+
+        if ($currency === null) {
+            $this->refuse(422, 'Unprocessable Entity', AgreedOrder::refuse(
+                'unknown_currency',
+                'Currency ' . $order['currency'] . ' is not enabled in this store.'
+            ));
+
+            return;
+        }
+
+        // Without a status OpenCart files the order under "Missing orders".
+        $statusId = (int) $this->config->get('config_order_status_id');
+
+        if ($statusId <= 0) {
+            $this->refuse(409, 'Conflict', AgreedOrder::refuse(
+                'no_order_status',
+                'Choose an order status for new orders under System, Settings, Option.'
+            ));
+
+            return;
+        }
+
+        // Two requests for one quote can arrive together (a retry while the first still
+        // runs), so looking for the order and placing it happen under one lock.
+        $lock = 'tackquote_' . md5(DB_PREFIX . $order['reference']);
+        $got = $this->db->query("SELECT GET_LOCK('" . $this->db->escape($lock) . "', 10) AS `got`");
+
+        if ((int) ($got->row['got'] ?? 0) !== 1) {
+            $this->refuse(409, 'Conflict', AgreedOrder::refuse(
+                'order_in_progress',
+                'This order is being placed already. Try again in a moment.'
+            ));
+
+            return;
+        }
+
+        try {
+            $this->placePriced($order, $currency, $statusId);
+        } finally {
+            $this->db->query("SELECT RELEASE_LOCK('" . $this->db->escape($lock) . "') AS `released`");
+        }
+    }
+
+    /**
+     * @param array<string, mixed>                                               $order
+     * @param array{currency_id: int, code: string, value: float, decimals: int} $currency
+     */
+    private function placePriced(array $order, array $currency, int $statusId): void
+    {
+        // `order`.`tracking` holds an affiliate's code on an order that came from one. Ours
+        // never does, and core writes the column with the order itself, so there is no moment
+        // at which an order exists without its reference.
+        $existing = $this->db->query(
+            "SELECT `order_id`, `order_status_id` FROM `" . DB_PREFIX . "order`"
+            . " WHERE `tracking` = '" . $this->db->escape($order['reference']) . "'"
+            . " ORDER BY `order_id` ASC LIMIT 1"
+        );
+
+        if ($existing->row) {
+            if ((int) $existing->row['order_status_id'] <= 0) {
+                $this->refuse(409, 'Conflict', AgreedOrder::refuse(
+                    'order_incomplete',
+                    'Order ' . (int) $existing->row['order_id'] . ' was started for this quote and not finished.'
+                    . ' Delete it under Sales, Orders, Missing Orders, then try again.'
+                ));
+
+                return;
+            }
+            $this->answerPriced(200, 'OK', (int) $existing->row['order_id'], true);
+
+            return;
+        }
+
+        $products = $this->agreedProducts($order['lines'], $incomplete);
+
+        if (isset($products['error'])) {
+            $this->refuse(422, 'Unprocessable Entity', $products);
+
+            return;
+        }
+
+        $money = AgreedOrder::inStoreCurrency($order, $currency['value'], $currency['decimals']);
+
+        if (isset($money['error'])) {
+            $this->refuse(422, 'Unprocessable Entity', $money);
+
+            return;
+        }
+
+        foreach ($money['lines'] as $i => $line) {
+            $products[$i] += ['price' => $line['price'], 'total' => $line['total']];
+        }
+
+        $totals = [self::totalRow('sub_total', 'Sub-Total', $money['sub_total'], 1)];
+
+        // `handling` for the two amounts OpenCart has no row of its own for: its model only
+        // adds to a cart, where `coupon` and `credit` also write to the customer's account
+        // when the order is confirmed.
+        if ($money['discount'] > 0) {
+            $totals[] = self::totalRow('handling', 'Quote discount', -$money['discount'], 2);
+        }
+        if ($money['charges'] > 0) {
+            $totals[] = self::totalRow('handling', 'Other charges', $money['charges'], 3);
+        }
+        if ($money['shipping'] > 0) {
+            $totals[] = self::totalRow('shipping', 'Shipping', $money['shipping'], 4);
+        }
+        if ($money['tax'] > 0) {
+            $totals[] = self::totalRow('tax', 'Tax', $money['tax'], 5);
+        }
+        $totals[] = self::totalRow('total', 'Total', $money['total'], 9);
+
+        $this->load->model('checkout/order');
+
+        $orderId = (int) $this->model_checkout_order->addOrder($this->buildOrderData(
+            $order['email'],
+            [
+                'firstname' => $order['firstname'] !== '' ? $order['firstname'] : 'Guest',
+                'lastname'  => $order['lastname'] !== '' ? $order['lastname'] : 'Buyer',
+            ],
+            $order['comment'],
+            $currency,
+            $products,
+            $money['total'],
+            $totals,
+            $order['reference']
+        ));
+
+        if ($orderId <= 0) {
+            $this->fail(500, 'Internal Server Error', 'order_not_created', 'OpenCart did not return an order id.');
+
+            return;
+        }
+
+        $this->model_checkout_order->addHistory($orderId, $statusId, $order['comment'], false);
+        $this->answerPriced(201, 'Created', $orderId, false, array_values($incomplete));
+    }
+
+    /**
+     * The lines as `addOrder()` takes them, without prices, or what this store cannot sell.
+     * Lines are never merged: the same product can be agreed at two prices.
+     *
+     * A line can name a product whose options a person agreed in words. Its price is right,
+     * so it is placed and its index is given back for the seller to finish.
+     *
+     * @param array<int, array<string, mixed>> $lines
+     * @param array<int, int>|null             $incomplete lines without a required option
+     *
+     * @return array<int|string, mixed>
+     */
+    private function agreedProducts(array $lines, ?array &$incomplete): array
+    {
+        $incomplete = [];
+        $languageId = (int) $this->config->get('config_language_id');
+        $ids = implode(',', array_unique(array_map('intval', array_column($lines, 'productId'))));
+
+        $catalog = [];
+        $query = $this->db->query(
+            "SELECT `p`.`product_id`, `p`.`master_id`, `p`.`model`, `p`.`status`, `pd`.`name`"
+            . " FROM `" . DB_PREFIX . "product_to_store` `p2s`"
+            . " INNER JOIN `" . DB_PREFIX . "product` `p` ON (`p`.`product_id` = `p2s`.`product_id`)"
+            . " LEFT JOIN `" . DB_PREFIX . "product_description` `pd`"
+            . " ON (`pd`.`product_id` = `p`.`product_id` AND `pd`.`language_id` = '" . $languageId . "')"
+            . " WHERE `p2s`.`store_id` = '" . (int) $this->config->get('config_store_id') . "'"
+            . " AND `p`.`product_id` IN (" . $ids . ")"
+        );
+
+        foreach ($query->rows as $row) {
+            $catalog[(int) $row['product_id']] = $row;
+        }
+
+        $options = [];
+        $query = $this->db->query(
+            "SELECT `po`.`product_id`, `po`.`product_option_id`, `po`.`required`, `o`.`type`, `od`.`name`"
+            . " FROM `" . DB_PREFIX . "product_option` `po`"
+            . " INNER JOIN `" . DB_PREFIX . "option` `o` ON (`o`.`option_id` = `po`.`option_id`)"
+            . " LEFT JOIN `" . DB_PREFIX . "option_description` `od`"
+            . " ON (`od`.`option_id` = `o`.`option_id` AND `od`.`language_id` = '" . $languageId . "')"
+            . " WHERE `po`.`product_id` IN (" . $ids . ")"
+        );
+
+        foreach ($query->rows as $row) {
+            $options[(int) $row['product_id']][(int) $row['product_option_id']] = $row + ['values' => []];
+        }
+
+        $query = $this->db->query(
+            "SELECT `pov`.`product_id`, `pov`.`product_option_id`, `pov`.`product_option_value_id`, `ovd`.`name`"
+            . " FROM `" . DB_PREFIX . "product_option_value` `pov`"
+            . " LEFT JOIN `" . DB_PREFIX . "option_value_description` `ovd`"
+            . " ON (`ovd`.`option_value_id` = `pov`.`option_value_id` AND `ovd`.`language_id` = '" . $languageId . "')"
+            . " WHERE `pov`.`product_id` IN (" . $ids . ")"
+        );
+
+        foreach ($query->rows as $row) {
+            $optionId = (int) $row['product_option_id'];
+            if (isset($options[(int) $row['product_id']][$optionId])) {
+                $options[(int) $row['product_id']][$optionId]['values'][(int) $row['product_option_value_id']]
+                    = (string) $row['name'];
+            }
+        }
+
+        $products = [];
+
+        foreach ($lines as $i => $line) {
+            $productId = $line['productId'];
+            $row = $catalog[$productId] ?? null;
+            $n = 'Line ' . ($i + 1) . ': ';
+
+            if ($row === null) {
+                return AgreedOrder::refuse('unknown_product', $n . 'product ' . $productId . ' is not sold in this store.', $i);
+            }
+            if ((int) $row['status'] !== 1) {
+                return AgreedOrder::refuse('product_disabled', $n . 'product ' . $productId . ' is disabled in this store.', $i);
+            }
+
+            $own = $options[$productId] ?? [];
+            $chosen = [];
+
+            foreach ($line['option'] === '' ? [] : explode(',', $line['option']) as $pair) {
+                [$optionId, $valueId] = array_map('intval', explode(':', $pair));
+
+                if (isset($chosen[$optionId]) || !isset($own[$optionId]['values'][$valueId])) {
+                    return AgreedOrder::refuse('unknown_option', $n . 'the chosen option is no longer in this store.', $i);
+                }
+                $chosen[$optionId] = [
+                    'product_option_id'       => $optionId,
+                    'product_option_value_id' => $valueId,
+                    'name'                    => (string) $own[$optionId]['name'],
+                    'value'                   => $own[$optionId]['values'][$valueId],
+                    'type'                    => (string) $own[$optionId]['type'],
+                ];
+            }
+
+            foreach ($own as $optionId => $option) {
+                if ((int) $option['required'] === 1 && !isset($chosen[$optionId])) {
+                    $incomplete[$i] = $i;
+                }
+            }
+
+            $products[] = [
+                'product_id'   => $productId,
+                // Core takes the stock off the master product too when a variant is sold.
+                'master_id'    => (int) $row['master_id'],
+                'name'         => (string) ($row['name'] ?? ('Product ' . $productId)),
+                'model'        => (string) $row['model'],
+                'quantity'     => $line['quantity'],
+                'tax'          => 0,
+                'reward'       => 0,
+                'option'       => array_values($chosen),
+                'subscription' => [],
+            ];
+        }
+
+        return $products;
+    }
+
+    /**
+     * The order as this store now holds it, read back, so the total is the store's own.
+     *
+     * @param array<int, int> $incomplete lines whose product still needs an option chosen
+     */
+    private function answerPriced(int $status, string $reason, int $orderId, bool $replayed, array $incomplete = []): void
+    {
+        $query = $this->db->query(
+            "SELECT `o`.`total`, `o`.`currency_code`, `o`.`currency_value`, `c`.`decimal_place`,"
+            . " `os`.`name` AS `order_status`"
+            . " FROM `" . DB_PREFIX . "order` `o`"
+            . " LEFT JOIN `" . DB_PREFIX . "currency` `c` ON (`c`.`code` = `o`.`currency_code`)"
+            . " LEFT JOIN `" . DB_PREFIX . "order_status` `os`"
+            . " ON (`os`.`order_status_id` = `o`.`order_status_id`"
+            . " AND `os`.`language_id` = '" . (int) $this->config->get('config_language_id') . "')"
+            . " WHERE `o`.`order_id` = '" . $orderId . "'"
+        );
+        $row = $query->row;
+        $rate = (float) ($row['currency_value'] ?? 0) > 0 ? (float) $row['currency_value'] : 1.0;
+        $decimals = max(0, min(4, (int) ($row['decimal_place'] ?? 2)));
+
+        ApiGuard::json($this->response, $this->request->server, $status, $reason, [
+            'order_id'        => $orderId,
+            'order_status'    => (string) ($row['order_status'] ?? ''),
+            'total'           => number_format((float) ($row['total'] ?? 0) * $rate, $decimals, '.', ''),
+            'currency_code'   => (string) ($row['currency_code'] ?? ''),
+            'replayed'        => $replayed,
+            'options_missing' => $incomplete,
+        ]);
+    }
+
+    /** The body as it was sent: OpenCart's own request cleaning is for form fields. */
+    protected function rawBody(): string
+    {
+        return (string) file_get_contents('php://input');
+    }
+
+    /** @param array{error: string, message: string, line: int|null} $refusal */
+    private function refuse(int $status, string $reason, array $refusal): void
+    {
+        ApiGuard::json($this->response, $this->request->server, $status, $reason, [
+            'error' => $refusal['message'],
+            'code'  => $refusal['error'],
+            'line'  => $refusal['line'],
+        ]);
+    }
+
+    /**
      * Every key `Order::addOrder()` reads without an isset() guard is set here,
      * so the insert cannot depend on PHP's undefined-index coercion. Address
      * fields are intentionally blank: TackQuote sends none, and inventing one
      * would produce an order that looks shippable when it is not.
      *
+     * 4.1.0.3 also reads `subscription_id` and `language_code`, and hands the second to
+     * `escape(string)`, which stops on a missing key (catalog/model/checkout/order.php).
+     *
+     * @param array{firstname: string, lastname: string}          $name
      * @param array{currency_id: int, code: string, value: float} $currency
      * @param array<int, array<string, mixed>>                    $products
+     * @param array<int, array<string, mixed>>                    $totals
      *
      * @return array<string, mixed>
      */
     private function buildOrderData(
         string $email,
+        array $name,
         string $comment,
         array $currency,
         array $products,
-        float $subTotal
+        float $total,
+        array $totals,
+        string $reference = ''
     ): array {
-        $name = $this->buyerName();
         $server = $this->request->server;
 
         return [
+            'subscription_id'         => 0,
             'invoice_prefix'          => (string) $this->config->get('config_invoice_prefix'),
             'store_id'                => (int) $this->config->get('config_store_id'),
             'store_name'              => (string) $this->config->get('config_name'),
@@ -440,12 +812,13 @@ class Order extends Controller
             'shipping_method'         => [],
             'comment'                 => $comment,
             // Store default currency, matching how OpenCart stores every total.
-            'total'                   => $subTotal,
+            'total'                   => $total,
             'affiliate_id'            => 0,
             'commission'              => 0,
             'marketing_id'            => 0,
-            'tracking'                => '',
+            'tracking'                => $reference,
             'language_id'             => (int) $this->config->get('config_language_id'),
+            'language_code'           => (string) ($this->config->get('config_language') ?: 'en-gb'),
             'currency_id'             => $currency['currency_id'],
             'currency_code'           => $currency['code'],
             'currency_value'          => $currency['value'],
@@ -455,22 +828,24 @@ class Order extends Controller
             'accept_language'         => (string) ($server['HTTP_ACCEPT_LANGUAGE'] ?? ''),
             'products'                => $products,
             'vouchers'                => [],
-            'totals'                  => [
-                [
-                    'extension'  => 'opencart',
-                    'code'       => 'sub_total',
-                    'title'      => 'Sub-Total',
-                    'value'      => $subTotal,
-                    'sort_order' => 1,
-                ],
-                [
-                    'extension'  => 'opencart',
-                    'code'       => 'total',
-                    'title'      => 'Total',
-                    'value'      => $subTotal,
-                    'sort_order' => 9,
-                ],
-            ],
+            'totals'                  => $totals,
+        ];
+    }
+
+    /**
+     * One row of `order_total`. Only codes OpenCart ships itself: `addHistory()` loads the
+     * model `extension/<extension>/total/<code>` for every row and stops when it is missing.
+     *
+     * @return array<string, mixed>
+     */
+    private static function totalRow(string $code, string $title, float $value, int $sortOrder): array
+    {
+        return [
+            'extension'  => 'opencart',
+            'code'       => $code,
+            'title'      => $title,
+            'value'      => $value,
+            'sort_order' => $sortOrder,
         ];
     }
 
@@ -510,7 +885,7 @@ class Order extends Controller
      * currencies. An unknown or disabled code is refused rather than defaulted:
      * booking a EUR quote as USD at rate 1.0 misstates the order value.
      *
-     * @return array{currency_id: int, code: string, value: float}|null
+     * @return array{currency_id: int, code: string, value: float, decimals: int}|null
      */
     private function resolveCurrency(string $code): ?array
     {
@@ -525,7 +900,7 @@ class Order extends Controller
         }
 
         $query = $this->db->query(
-            "SELECT `currency_id`, `code`, `value` FROM `" . DB_PREFIX . "currency`"
+            "SELECT `currency_id`, `code`, `value`, `decimal_place` FROM `" . DB_PREFIX . "currency`"
             . " WHERE `code` = '" . $this->db->escape($code) . "' AND `status` = '1' LIMIT 1"
         );
 
@@ -537,6 +912,7 @@ class Order extends Controller
             'currency_id' => (int) $query->row['currency_id'],
             'code'        => (string) $query->row['code'],
             'value'       => (float) $query->row['value'],
+            'decimals'    => (int) ($query->row['decimal_place'] ?? 2),
         ];
     }
 

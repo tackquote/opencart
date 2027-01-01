@@ -400,7 +400,7 @@ class Tackquotes extends Controller
     /**
      * One product on a quote request, priced in the currency the request names. In another
      * currency it goes without `externalProductId` (QuoteCurrency::isStorePrice()); TackQuote
-     * still knows the product by its model.
+     * still knows the product by its model, and by storeIds() for the order of the quote.
      *
      * @param array<string, mixed> $product
      *
@@ -416,7 +416,9 @@ class Tackquotes extends Controller
             'unitPrice' => $currency->price((float) ($product['price'] ?? 0)),
         ];
 
-        return $currency->isStorePrice() ? $line + ['externalProductId' => (string) $productId] : $line;
+        return $line + ($currency->isStorePrice()
+            ? ['externalProductId' => (string) $productId]
+            : $this->optionGrid()->storeIds($productId));
     }
 
     /**

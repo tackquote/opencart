@@ -1,0 +1,319 @@
+<?php
+
+/**
+ * An accepted quote placed at its agreed prices: catalog/controller/api/order.php
+ * `capabilities()` and `priced()`, and system/library/agreed_order.php.
+ *
+ * Required by tests/run.php after its harness (check(), assertSame(), assertTrue()).
+ *
+ * PricedDb answers the statements the route sends and keeps the orders that
+ * PricedOrderModel writes, so a second request meets the first one's order. The model
+ * stands for core's `checkout/order`; which keys it reads was taken from
+ * catalog/model/checkout/order.php of 4.0.2.3 and 4.1.0.3.
+ *
+ * Mutations, each turns a check here red:
+ *   P1 priced(): drop authorize() -> "nobody without the token".
+ *   P2 placePriced(): drop the look for an existing order -> "sent twice".
+ *   P3 priced(): ignore the GET_LOCK answer -> "while the first still runs".
+ *   P4 inStoreCurrency(): drop the line check -> "names the line whose price".
+ *   P5 inStoreCurrency(): drop the sum check -> "does not add up".
+ *   P6 toStore(): always return $kept -> "a rate that cannot hold".
+ *   P7 minor(): drop the remainder check -> "finer than the store shows".
+ *   P8 agreedProducts(): drop the `required` loop -> "without its required option".
+ *   P9 agreedProducts(): drop the own-option check -> "option of another product".
+ *   P10 text(): return the raw text -> "cannot put markup".
+ *   P11 placePriced(): drop the status check of an existing order -> "left unfinished".
+ *   P12 read(): accept any quantity -> "half a piece".
+ *   P13 buildOrderData(): drop `language_code` -> "every key core reads".
+ */
+
+use Opencart\Catalog\Controller\Extension\Tack\Api\Order as OrderApi;
+use Opencart\System\Engine\Registry;
+use Opencart\System\Library\Extension\Tack\AgreedOrder;
+use Tack\Test\Config;
+use Tack\Test\Request;
+use Tack\Test\Response;
+
+echo "\nTackQuote for OpenCart — accepted quotes at their agreed prices\n";
+
+class PricedDb
+{
+    /** @var array<int, array<string, mixed>> */
+    public array $orders = [];
+    public bool $locked = false;
+    /** @var array<string, array{value: string, decimal_place: string}> */
+    public array $currencies = [
+        'USD' => ['value' => '1.00000000', 'decimal_place' => '2'],
+        'EUR' => ['value' => '0.90000000', 'decimal_place' => '2'],
+        'JPY' => ['value' => '150.00000000', 'decimal_place' => '0'],
+        'IDR' => ['value' => '16000.00000000', 'decimal_place' => '2'],
+    ];
+
+    public function escape(string $value): string
+    {
+        return addslashes($value);
+    }
+
+    public function query(string $sql)
+    {
+        $rows = [];
+        if (strpos($sql, 'GET_LOCK') !== false) {
+            $rows = [['got' => $this->locked ? 0 : 1]];
+        } elseif (preg_match("/`tracking` = '([^']*)'/", $sql, $m) === 1) {
+            foreach ($this->orders as $id => $order) {
+                if ($order['tracking'] === $m[1]) {
+                    $rows[] = ['order_id' => $id, 'order_status_id' => $order['order_status_id']];
+                }
+            }
+        } elseif (preg_match("/FROM `oc_currency` WHERE `code` = '(\w+)'/", $sql, $m) === 1) {
+            if (isset($this->currencies[$m[1]])) {
+                $rows = [['currency_id' => 7, 'code' => $m[1]] + $this->currencies[$m[1]]];
+            }
+        } elseif (strpos($sql, '`oc_product_to_store`') !== false) {
+            foreach ([[40, 1, 'iPhone'], [42, 1, 'Cinema'], [43, 0, 'Gone']] as [$id, $status, $name]) {
+                if (preg_match('/\(([\d,]+)\)$/', $sql, $m) === 1 && in_array((string) $id, explode(',', $m[1]), true)) {
+                    $rows[] = ['product_id' => $id, 'master_id' => 0, 'model' => 'M' . $id, 'status' => $status, 'name' => $name];
+                }
+            }
+        } elseif (strpos($sql, '`oc_product_option` ') !== false) {
+            $rows = [
+                ['product_id' => 42, 'product_option_id' => 5, 'required' => 1, 'type' => 'select', 'name' => 'Size'],
+                ['product_id' => 42, 'product_option_id' => 6, 'required' => 0, 'type' => 'radio', 'name' => 'Color'],
+            ];
+        } elseif (strpos($sql, '`oc_product_option_value` ') !== false) {
+            $rows = [
+                ['product_id' => 42, 'product_option_id' => 5, 'product_option_value_id' => 50, 'name' => 'Large'],
+                ['product_id' => 42, 'product_option_id' => 6, 'product_option_value_id' => 60, 'name' => 'Red'],
+            ];
+        } elseif (preg_match("/`o`.`order_id` = '(\d+)'/", $sql, $m) === 1) {
+            $order = $this->orders[(int) $m[1]];
+            $rows = [[
+                'total' => $order['total'], 'currency_code' => $order['currency_code'],
+                'currency_value' => $order['currency_value'], 'order_status' => 'Pending',
+                'decimal_place' => $this->currencies[$order['currency_code']]['decimal_place'],
+            ]];
+        }
+
+        return (object) ['rows' => $rows, 'row' => $rows[0] ?? []];
+    }
+}
+
+/** Core's `checkout/order`, as far as this route uses it. */
+class PricedOrderModel
+{
+    public function __construct(private PricedDb $db)
+    {
+    }
+
+    public function addOrder(array $data): int
+    {
+        // 4.1.0.3 hands these to escape(string): a missing one stops the request.
+        foreach (['subscription_id', 'invoice_prefix', 'store_name', 'language_code', 'tracking', 'comment', 'telephone'] as $key) {
+            if (!isset($data[$key])) {
+                throw new RuntimeException('addOrder() reads ' . $key);
+            }
+        }
+        $id = 100 + count($this->db->orders);
+        $this->db->orders[$id] = $data + ['order_status_id' => 0];
+
+        return $id;
+    }
+
+    public function addHistory(int $orderId, int $statusId, string $comment = '', bool $notify = false): void
+    {
+        $this->db->orders[$orderId]['order_status_id'] = $statusId;
+    }
+}
+
+class PricedApi extends OrderApi
+{
+    public static string $body = '';
+
+    protected function rawBody(): string
+    {
+        return self::$body;
+    }
+}
+
+class PricedLoader
+{
+    public function model(string $route): void
+    {
+    }
+}
+
+/** @return array{0: int, 1: array<string, mixed>} status and JSON */
+function pricedCall(PricedDb $db, array $body, string $action = 'priced', string $token = 'feed-token', string $method = 'POST', array $config = []): array
+{
+    $registry = new Registry();
+    $request = new Request();
+    $request->server['HTTP_AUTHORIZATION'] = 'Bearer ' . $token;
+    $request->server['REQUEST_METHOD'] = $method;
+    $response = new Response();
+    $registry->set('request', $request);
+    $registry->set('response', $response);
+    $registry->set('db', $db);
+    $registry->set('load', new PricedLoader());
+    $registry->set('model_checkout_order', new PricedOrderModel($db));
+    $registry->set('config', new Config($config + [
+        'module_tackquotes_connector_token' => 'feed-token', 'config_store_id' => 0, 'config_language_id' => 1,
+        'config_customer_group_id' => 1, 'config_order_status_id' => 1, 'config_language' => 'en-gb',
+        'config_currency' => 'USD',
+    ]));
+    PricedApi::$body = (string) json_encode($body);
+    (new PricedApi($registry))->{$action}();
+    preg_match('/ (\d{3}) /', $response->headers[0], $m);
+
+    return [(int) $m[1], (array) json_decode($response->output, true)];
+}
+
+/** 10 at 19.99 less 10% and 3 of an option, less 5, plus shipping and tax. */
+function pricedQuote(array $over = []): array
+{
+    return $over + [
+        'reference' => 'tqo_0123456789abcdef01234567',
+        'customer' => ['email' => 'buyer@example.com', 'firstName' => 'Ana', 'lastName' => 'Diaz'],
+        'currency' => 'USD', 'note' => 'TackQuote Q-000123',
+        'lines' => [
+            ['productId' => 40, 'quantity' => 10, 'unitPrice' => '17.991', 'lineTotal' => '179.91'],
+            ['productId' => 42, 'option' => '5:50,6:60', 'quantity' => 3, 'unitPrice' => '5.00', 'lineTotal' => '15.00'],
+        ],
+        'discount' => '5.00', 'charges' => '0.00', 'shipping' => '12.50', 'tax' => '16.03', 'total' => '218.44',
+    ];
+}
+
+/** @return array<string, float> title => value */
+function pricedRows(array $order): array
+{
+    return array_column($order['totals'], 'value', 'title');
+}
+
+check('capabilities() lists priced orders, and only for the token', function () {
+    [$status, $json] = pricedCall(new PricedDb(), [], 'capabilities', 'feed-token', 'GET');
+    assertSame(200, $status, 'status');
+    assertSame(['priced_orders'], $json['capabilities'], 'capabilities');
+    assertSame(401, pricedCall(new PricedDb(), [], 'capabilities', 'wrong', 'GET')[0], 'wrong token');
+});
+
+check('the order carries the agreed prices, the option and every amount of the quote', function () {
+    $db = new PricedDb();
+    [$status, $json] = pricedCall($db, pricedQuote());
+    assertSame(201, $status, json_encode($json));
+    assertSame('218.44', $json['total'], 'the total the store answers');
+    assertSame(false, $json['replayed'], 'a new order');
+    $order = $db->orders[100];
+    assertSame(17.991, $order['products'][0]['price'], 'agreed unit price');
+    assertSame(179.91, $order['products'][0]['total'], 'agreed line total');
+    assertSame(['Large', 'Red'], array_column($order['products'][1]['option'], 'value'), 'the chosen options');
+    assertSame(
+        ['Sub-Total' => 194.91, 'Quote discount' => -5.0, 'Shipping' => 12.5, 'Tax' => 16.03, 'Total' => 218.44],
+        pricedRows($order),
+        'the rows'
+    );
+    assertSame(1, $order['order_status_id'], 'out of "Missing orders"');
+});
+
+check('nobody without the token can place an order', function () {
+    $db = new PricedDb();
+    assertSame(401, pricedCall($db, pricedQuote(), 'priced', 'wrong')[0], 'status');
+    assertSame(405, pricedCall($db, pricedQuote(), 'priced', 'feed-token', 'GET')[0], 'GET');
+    assertSame([], $db->orders, 'nothing written');
+});
+
+check('the same order sent twice is placed once', function () {
+    $db = new PricedDb();
+    pricedCall($db, pricedQuote());
+    [$status, $json] = pricedCall($db, pricedQuote());
+    assertSame(200, $status, 'status');
+    assertSame([100, true], [$json['order_id'], $json['replayed']], 'the first order again');
+    assertSame(1, count($db->orders), 'one order');
+    pricedCall($db, pricedQuote(['reference' => 'tqo_ffffffffffffffffffffffff']));
+    assertSame(2, count($db->orders), 'another quote is another order');
+});
+
+check('a retry while the first still runs writes nothing', function () {
+    $db = new PricedDb();
+    $db->locked = true;
+    [$status, $json] = pricedCall($db, pricedQuote());
+    assertSame([409, 'order_in_progress'], [$status, $json['code']], 'refused');
+    assertSame([], $db->orders, 'nothing written');
+});
+
+check('an order left unfinished is named, never doubled', function () {
+    $db = new PricedDb();
+    $db->orders[100] = ['tracking' => 'tqo_0123456789abcdef01234567', 'order_status_id' => 0];
+    [$status, $json] = pricedCall($db, pricedQuote());
+    assertSame([409, 'order_incomplete'], [$status, $json['code']], 'refused');
+    assertSame(1, count($db->orders), 'nothing written');
+});
+
+check('one product agreed at two prices stays two lines', function () {
+    $db = new PricedDb();
+    [$status] = pricedCall($db, pricedQuote(['lines' => [
+        ['productId' => 40, 'quantity' => 1, 'unitPrice' => '10', 'lineTotal' => '10.00'],
+        ['productId' => 40, 'quantity' => 2, 'unitPrice' => '8', 'lineTotal' => '16.00'],
+    ], 'discount' => '0', 'shipping' => '0', 'tax' => '0', 'total' => '26.00']));
+    assertSame(201, $status, 'status');
+    assertSame([10.0, 8.0], array_column($db->orders[100]['products'], 'price'), 'both prices');
+    assertSame(['Sub-Total', 'Total'], array_keys(pricedRows($db->orders[100])), 'no empty rows');
+});
+
+/** Refused before anything is written, with this code and line. */
+function pricedRefused(array $over, string $code, ?int $line, array $config = []): void
+{
+    $db = new PricedDb();
+    [$status, $json] = pricedCall($db, pricedQuote($over), 'priced', 'feed-token', 'POST', $config);
+    assertTrue($status >= 400 && $status < 500, 'a 4xx, got ' . $status);
+    assertSame([$code, $line], [$json['code'], $json['line']], 'code and line');
+    assertSame([], $db->orders, 'nothing written');
+}
+
+$pricedLine = ['productId' => 40, 'quantity' => 2, 'unitPrice' => '10.00', 'lineTotal' => '20.00'];
+$pricedOnly = static fn (array $second): array => ['lines' => [$pricedLine, $second + $pricedLine],
+    'discount' => '0', 'shipping' => '0', 'tax' => '0', 'total' => '40.00'];
+
+check('names the line whose price does not come to its agreed total', fn () => pricedRefused($pricedOnly(['unitPrice' => '10.01']), 'line_total_mismatch', 1));
+check('refuses an order that does not add up', fn () => pricedRefused(['total' => '218.45'], 'total_mismatch', null));
+check('a line without its required option is placed and named', function () use ($pricedOnly) {
+    [$status, $json] = pricedCall(new PricedDb(), pricedQuote($pricedOnly(['productId' => 42])));
+    assertSame([201, [1]], [$status, $json['options_missing'] ?? null], json_encode($json));
+});
+check('refuses an option of another product', fn () => pricedRefused($pricedOnly(['option' => '5:50']), 'unknown_option', 1));
+check('refuses a product this store does not sell, or has disabled', function () use ($pricedOnly) {
+    pricedRefused($pricedOnly(['productId' => 99]), 'unknown_product', 1);
+    pricedRefused($pricedOnly(['productId' => 43]), 'product_disabled', 1);
+});
+check('refuses half a piece, a float price and a negative one', function () use ($pricedOnly) {
+    pricedRefused($pricedOnly(['quantity' => 2.5]), 'invalid_line', 1);
+    pricedRefused($pricedOnly(['unitPrice' => 10.1]), 'invalid_line', 1);
+    pricedRefused($pricedOnly(['unitPrice' => '-10']), 'invalid_line', 1);
+});
+check('refuses a currency the store does not have, and a store without an order status', function () {
+    pricedRefused(['currency' => 'GBP'], 'unknown_currency', null);
+    pricedRefused([], 'no_order_status', null, ['config_order_status_id' => 0]);
+});
+check('refuses an amount finer than the store shows', fn () => pricedRefused(['currency' => 'JPY'], 'currency_decimals', null));
+check('refuses a rate that cannot hold the amount', fn () => pricedRefused(['currency' => 'IDR'], 'currency_rounding', 0));
+
+check('another currency is kept at the store\'s rate and comes back as agreed', function () {
+    $db = new PricedDb();
+    [$status, $json] = pricedCall($db, pricedQuote(['currency' => 'EUR']));
+    assertSame([201, '218.44', 'EUR'], [$status, $json['total'], $json['currency_code']], json_encode($json));
+    assertSame(242.7111, $db->orders[100]['total'], 'in the store\'s own currency');
+});
+
+check('a currency without decimals is compared without them', function () {
+    $db = new PricedDb();
+    [$status, $json] = pricedCall($db, pricedQuote(['currency' => 'JPY', 'lines' => [
+        ['productId' => 40, 'quantity' => 7, 'unitPrice' => '1428.5714', 'lineTotal' => '10000'],
+    ], 'discount' => '0', 'shipping' => '500', 'tax' => '1050', 'total' => '11550']));
+    assertSame([201, '11550'], [$status, $json['total'] ?? null], json_encode($json));
+});
+
+check('a buyer\'s text cannot put markup in the store\'s admin', function () {
+    $db = new PricedDb();
+    pricedCall($db, pricedQuote(['note' => 'PO <script>x</script>', 'customer' => ['email' => 'b@example.com', 'firstName' => '<b>Ana', 'lastName' => '']]));
+    assertSame('PO &lt;script&gt;x&lt;/script&gt;', $db->orders[100]['comment'], 'comment');
+    assertSame('&lt;b&gt;Ana', $db->orders[100]['firstname'], 'name');
+    assertSame('Buyer', $db->orders[100]['lastname'], 'a missing name');
+});

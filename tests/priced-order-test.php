@@ -24,7 +24,7 @@
  *   P10 text(): return the raw text -> "cannot put markup".
  *   P11 placePriced(): drop the status check of an existing order -> "left unfinished".
  *   P12 read(): accept any quantity -> "half a piece".
- *   P13 buildOrderData(): drop `language_code` -> "every key core reads".
+ *   P13 buildOrderData(): drop `language_code` -> "the order carries the agreed prices".
  */
 
 use Opencart\Catalog\Controller\Extension\Tack\Api\Order as OrderApi;

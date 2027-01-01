@@ -44,6 +44,9 @@ exactly these names.
 > invariant from `scripts/package-integrations.sh`; that script is not part of this
 > repository — `scripts/package.sh` builds the artifacts here.)
 
+> **New in 1.7.1 (2027-01-02).** Messages, order limits and quantity boxes of the size and color
+> grid can now be read on gray page backgrounds. White, light and dark pages look as before.
+
 > **New in 1.7.0 (2027-01-01).** A size and color grid on products with options, off by default:
 > shoppers type a quantity for each option and add them all to the cart, or ask for one quote,
 > in one step. Visitors see your store's own prices unless you switch that off. It needs a

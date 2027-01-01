@@ -214,6 +214,7 @@ exactly these names.
     ├── api_client.php                            store → TackQuote HTTP client
     ├── api_guard.php                             TackQuote → store auth/paging/JSON
     ├── agreed_order.php                          orders at the prices of an accepted quote
+    ├── order_ledger.php                          which order was placed for which quote
     ├── option_grid.php                           the grid: options, prices, stock, cart
     └── quote_only.php                            who is quote-only, in one place
 ```
@@ -632,7 +633,8 @@ with `hash_equals()`.
 
 ### `GET index.php?route=extension/tack/api/order.capabilities`
 
-`{ "capabilities": ["priced_orders"] }`. TackQuote asks this before it places an order, and
+`{ "capabilities": ["priced_orders"] }`, or an empty list on a store that cannot hold the lock
+and the table below (PostgreSQL has no `GET_LOCK()`). TackQuote asks this before it places an order, and
 `product.list` answers the same list. An extension without it gets `order.add`, as before.
 
 ### `POST index.php?route=extension/tack/api/order.priced`
@@ -657,8 +659,16 @@ options as the size and color grid does (`<product option id>:<product option va
   lines, discount, charges, shipping and tax must add up to the total, in the currency's own
   decimals. If not, nothing is written and the answer names the line:
   `{ "error": "…", "code": "line_total_mismatch", "line": 0 }`.
-- **Sent twice, placed once.** The `reference` is kept with the order (`order.tracking`). A second
-  request with it answers `200`, `"replayed": true` and the order already placed.
+- **Sent twice, placed once.** The `reference` and its order are kept in the extension's own table
+  `tackquote_order`, which survives an edit of the order. A second request answers `200`,
+  `"replayed": true` and the order already placed, with `"cancelled": true` when the store has
+  cancelled it since. An order deleted in the store is refused (`order_deleted`), not placed again.
+  The table is made on install and on first use, and stays when the extension is uninstalled.
+- **An edit changes the money.** Saving an edit in Sales > Orders makes OpenCart calculate the
+  order again at the store's own prices, without the quote's discount, shipping or tax.
+- `billingAddress` and `shippingAddress` (`firstName, lastName, company, street, street2, city,
+  region, postcode, country, phone`, country as its ISO code) are written to the order when the
+  quote has them. What the quote does not have stays blank.
 - The quote's discount and other charges are order total rows of OpenCart's `handling` type,
   because that one never writes to the customer's account. Shipping and tax have their own rows.
 - A product whose required option the quote does not name is still placed, and its line is in

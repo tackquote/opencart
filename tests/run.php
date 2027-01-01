@@ -47,6 +47,7 @@ require $root . '/admin/controller/module/tackquotes.php';
 require $root . '/catalog/controller/module/tackquotes.php';
 require $root . '/catalog/controller/api/product.php';
 require $root . '/system/library/agreed_order.php';
+require $root . '/system/library/order_ledger.php';
 require $root . '/catalog/controller/api/order.php';
 require $root . '/system/library/quote_only.php';
 require $root . '/system/library/quote_currency.php';
@@ -686,7 +687,7 @@ function makeFeed(int $productCount, array $get = [], string $token = 'feed-toke
 /** How many product SELECTs (not the COUNT) the controller issued. */
 function dataQueries(Db $db): array
 {
-    return array_values(array_filter($db->queries, fn ($q) => stripos($q, 'SELECT COUNT(*)') !== 0));
+    return array_values(array_filter($db->queries, fn ($q) => strpos($q, ' FROM ') !== false && stripos($q, 'SELECT COUNT(*)') !== 0));
 }
 
 check('the feed still fails closed with no token configured', function () {

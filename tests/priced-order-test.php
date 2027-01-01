@@ -13,7 +13,7 @@
  *
  * Mutations, each turns a check here red:
  *   P1 priced(): drop authorize() -> "nobody without the token".
- *   P2 placePriced(): drop the look for an existing order -> "sent twice".
+ *   P2 placePriced(): drop `$existing = $ledger->find(…)` (use null) -> "sent twice".
  *   P3 priced(): ignore the GET_LOCK answer -> "while the first still runs".
  *   P4 inStoreCurrency(): drop the line check -> "names the line whose price".
  *   P5 inStoreCurrency(): drop the sum check -> "does not add up".
@@ -25,6 +25,13 @@
  *   P11 placePriced(): drop the status check of an existing order -> "left unfinished".
  *   P12 read(): accept any quantity -> "half a piece".
  *   P13 buildOrderData(): drop `language_code` -> "the order carries the agreed prices".
+ *   P14 OrderLedger::find(): read `tracking` only -> "an edit in OpenCart".
+ *   P15 placePriced(): drop the `order_deleted` refusal -> "deleted in the store".
+ *   P16 OrderLedger::find(): drop the `tracking` look of an unfinished start -> "stopped before its number".
+ *   P17 OrderLedger::capabilities(): list it without usable() -> "without the lock or the table".
+ *   P18 placePriced(): drop `$addresses +` -> "ready to ship".
+ *   P19 isCancelled(): return false -> "says when the store has cancelled".
+ *   P20 agreedProducts(): drop the option_twice refusal -> "one option with two values".
  */
 
 use Opencart\Catalog\Controller\Extension\Tack\Api\Order as OrderApi;
@@ -41,6 +48,11 @@ class PricedDb
     /** @var array<int, array<string, mixed>> */
     public array $orders = [];
     public bool $locked = false;
+    /** @var array<string, array{order_id: int, placed: int}>|null null before the table is made */
+    public ?array $ledger = null;
+    /** PostgreSQL: no GET_LOCK() and not this CREATE TABLE. */
+    public bool $postgres = false;
+    public string $optionType = 'select';
     /** @var array<string, array{value: string, decimal_place: string}> */
     public array $currencies = [
         'USD' => ['value' => '1.00000000', 'decimal_place' => '2'],
@@ -57,12 +69,32 @@ class PricedDb
     public function query(string $sql)
     {
         $rows = [];
-        if (strpos($sql, 'GET_LOCK') !== false) {
+        if ($this->postgres && preg_match('/GET_LOCK|CREATE TABLE/', $sql) === 1) {
+            throw new RuntimeException('Error: syntax');
+        }
+        if (strpos($sql, 'CREATE TABLE IF NOT EXISTS `oc_tackquote_order`') === 0) {
+            $this->ledger ??= [];
+        } elseif (preg_match("/^REPLACE INTO `oc_tackquote_order` SET `reference` = '(\w+)'/", $sql, $m) === 1) {
+            $this->ledger[$m[1]] = ['order_id' => 0, 'placed' => 0];
+        } elseif (preg_match("/^UPDATE `oc_tackquote_order` SET `order_id` = '(\d+)', `placed` = '(\d)' WHERE `reference` = '(\w+)'/", $sql, $m) === 1) {
+            if (isset($this->ledger[$m[3]])) {
+                $this->ledger[$m[3]] = ['order_id' => (int) $m[1], 'placed' => (int) $m[2]];
+            }
+        } elseif (preg_match("/FROM `oc_tackquote_order` .*`t`.`reference` = '(\w+)'/", $sql, $m) === 1) {
+            if (isset($this->ledger[$m[1]])) {
+                $kept = $this->ledger[$m[1]];
+                $rows = [$kept + ['status' => $this->orders[$kept['order_id']]['order_status_id'] ?? null]];
+            }
+        } elseif (preg_match("/^SELECT `name` FROM `oc_order_status` WHERE `order_status_id` = '(\d+)'/", $sql, $m) === 1) {
+            $rows = [['name' => [1 => 'Pending', 7 => 'Canceled', 9 => 'Canceled Reversal'][(int) $m[1]] ?? '']];
+        } elseif (strpos($sql, 'FROM `oc_address_format`') !== false) {
+            $rows = [['address_format' => '{firstname} {city}']];
+        } elseif (strpos($sql, 'GET_LOCK') !== false) {
             $rows = [['got' => $this->locked ? 0 : 1]];
         } elseif (preg_match("/`tracking` = '([^']*)'/", $sql, $m) === 1) {
             foreach ($this->orders as $id => $order) {
                 if ($order['tracking'] === $m[1]) {
-                    $rows[] = ['order_id' => $id, 'order_status_id' => $order['order_status_id']];
+                    $rows[] = ['order_id' => $id, 'placed' => '0', 'status' => $order['order_status_id']];
                 }
             }
         } elseif (preg_match("/FROM `oc_currency` WHERE `code` = '(\w+)'/", $sql, $m) === 1) {
@@ -77,18 +109,19 @@ class PricedDb
             }
         } elseif (strpos($sql, '`oc_product_option` ') !== false) {
             $rows = [
-                ['product_id' => 42, 'product_option_id' => 5, 'required' => 1, 'type' => 'select', 'name' => 'Size'],
+                ['product_id' => 42, 'product_option_id' => 5, 'required' => 1, 'type' => $this->optionType, 'name' => 'Size'],
                 ['product_id' => 42, 'product_option_id' => 6, 'required' => 0, 'type' => 'radio', 'name' => 'Color'],
             ];
         } elseif (strpos($sql, '`oc_product_option_value` ') !== false) {
             $rows = [
                 ['product_id' => 42, 'product_option_id' => 5, 'product_option_value_id' => 50, 'name' => 'Large'],
+                ['product_id' => 42, 'product_option_id' => 5, 'product_option_value_id' => 51, 'name' => 'Small'],
                 ['product_id' => 42, 'product_option_id' => 6, 'product_option_value_id' => 60, 'name' => 'Red'],
             ];
         } elseif (preg_match("/`o`.`order_id` = '(\d+)'/", $sql, $m) === 1) {
             $order = $this->orders[(int) $m[1]];
             $rows = [[
-                'total' => $order['total'], 'currency_code' => $order['currency_code'],
+                'total' => $order['total'], 'order_status_id' => $order['order_status_id'], 'currency_code' => $order['currency_code'],
                 'currency_value' => $order['currency_value'], 'order_status' => 'Pending',
                 'decimal_place' => $this->currencies[$order['currency_code']]['decimal_place'],
             ]];
@@ -135,6 +168,20 @@ class PricedApi extends OrderApi
     }
 }
 
+/** `localisation/country` and `localisation/zone`: 4.1's rows, without the address format's text. */
+class PricedPlaces
+{
+    public function getCountries(): array
+    {
+        return [['country_id' => 223, 'name' => 'United States', 'iso_code_2' => 'US', 'address_format_id' => 1]];
+    }
+
+    public function getZonesByCountryId(int $countryId): array
+    {
+        return [['zone_id' => 3624, 'code' => 'CA', 'name' => 'California'], ['zone_id' => 3655, 'code' => 'NY', 'name' => 'New York']];
+    }
+}
+
 class PricedLoader
 {
     public function model(string $route): void
@@ -155,10 +202,13 @@ function pricedCall(PricedDb $db, array $body, string $action = 'priced', string
     $registry->set('db', $db);
     $registry->set('load', new PricedLoader());
     $registry->set('model_checkout_order', new PricedOrderModel($db));
+    $registry->set('model_localisation_country', new PricedPlaces());
+    $registry->set('model_localisation_zone', new PricedPlaces());
     $registry->set('config', new Config($config + [
         'module_tackquotes_connector_token' => 'feed-token', 'config_store_id' => 0, 'config_language_id' => 1,
         'config_customer_group_id' => 1, 'config_order_status_id' => 1, 'config_language' => 'en-gb',
-        'config_currency' => 'USD',
+        'config_currency' => 'USD', 'config_processing_status' => ['1', '2'], 'config_complete_status' => ['5'],
+        'config_void_status_id' => 16,
     ]));
     PricedApi::$body = (string) json_encode($body);
     (new PricedApi($registry))->{$action}();
@@ -242,9 +292,74 @@ check('a retry while the first still runs writes nothing', function () {
 check('an order left unfinished is named, never doubled', function () {
     $db = new PricedDb();
     $db->orders[100] = ['tracking' => 'tqo_0123456789abcdef01234567', 'order_status_id' => 0];
+    $db->ledger = ['tqo_0123456789abcdef01234567' => ['order_id' => 100, 'placed' => 0]];
     [$status, $json] = pricedCall($db, pricedQuote());
-    assertSame([409, 'order_incomplete'], [$status, $json['code']], 'refused');
+    assertSame([409, 'order_incomplete', 100], [$status, $json['code'], $json['order_id']], 'refused');
     assertSame(1, count($db->orders), 'nothing written');
+    unset($db->orders[100]);
+    assertSame(201, pricedCall($db, pricedQuote())[0], 'cleared away under Missing Orders, then placed');
+});
+
+check('an edit in OpenCart does not make a retry place a second order', function () {
+    $db = new PricedDb();
+    pricedCall($db, pricedQuote());
+    // What core's order API writes when the admin saves an edit: the same order id.
+    $db->orders[100]['tracking'] = '';
+    [$status, $json] = pricedCall($db, pricedQuote());
+    assertSame([200, 100, true], [$status, $json['order_id'] ?? null, $json['replayed'] ?? null], 'the first order again');
+    assertSame(1, count($db->orders), 'one order');
+});
+
+check('an order deleted in the store is said, not placed again', function () {
+    $db = new PricedDb();
+    pricedCall($db, pricedQuote());
+    unset($db->orders[100]);
+    [$status, $json] = pricedCall($db, pricedQuote());
+    assertSame([409, 'order_deleted', 100], [$status, $json['code'] ?? null, $json['order_id'] ?? null], 'refused');
+    assertSame([], $db->orders, 'nothing written');
+});
+
+check('an order that stopped before its number was kept is found', function () {
+    $db = new PricedDb();
+    pricedCall($db, pricedQuote());
+    $db->ledger['tqo_0123456789abcdef01234567'] = ['order_id' => 0, 'placed' => 0];
+    [$status, $json] = pricedCall($db, pricedQuote());
+    assertSame([200, 100], [$status, $json['order_id'] ?? null], 'found by the reference core wrote');
+    assertSame(['order_id' => 100, 'placed' => 1], $db->ledger['tqo_0123456789abcdef01234567'], 'and kept now');
+});
+
+check('a store without the lock or the table does not offer agreed prices', function () {
+    $db = new PricedDb();
+    $db->postgres = true;
+    [$status, $json] = pricedCall($db, [], 'capabilities', 'feed-token', 'GET');
+    assertSame([200, []], [$status, $json['capabilities']], 'PostgreSQL');
+});
+
+check('a repeat says when the store has cancelled the order', function () {
+    $db = new PricedDb();
+    assertSame(false, pricedCall($db, pricedQuote())[1]['cancelled'], 'a new order');
+    foreach ([[1, false], [7, true], [16, true], [9, false]] as [$statusId, $cancelled]) {
+        $db->orders[100]['order_status_id'] = $statusId;
+        assertSame($cancelled, pricedCall($db, pricedQuote())[1]['cancelled'], 'status ' . $statusId);
+    }
+});
+
+check('the quote\'s addresses make the order ready to ship', function () {
+    $db = new PricedDb();
+    $to = ['firstName' => 'Dock', 'lastName' => 'Two', 'company' => 'Acme', 'street' => '1 Main St', 'city' => 'Fresno',
+        'region' => 'CA', 'postcode' => '93650', 'country' => 'US', 'phone' => '555 0100'];
+    pricedCall($db, pricedQuote(['shippingAddress' => $to, 'billingAddress' => ['street' => '9 Rue A', 'city' => 'Lyon', 'country' => 'FR']]));
+    $order = $db->orders[100];
+    assertSame(
+        ['Dock', '1 Main St', 'California', 3624, 'United States', 223, '{firstname} {city}'],
+        array_map(static fn ($key) => $order['shipping_' . $key], ['firstname', 'address_1', 'zone', 'zone_id', 'country', 'country_id', 'address_format']),
+        'this store\'s own state and country'
+    );
+    assertSame(['Ana', 'FR', 0], [$order['payment_firstname'], $order['payment_country'], $order['payment_country_id']], 'a country this store does not have');
+    assertSame('555 0100', $order['telephone'], 'phone');
+    $plain = new PricedDb();
+    pricedCall($plain, pricedQuote(['billingAddress' => ['city' => 'Lyon']]));
+    assertSame(['', ''], [$plain->orders[100]['payment_city'], $plain->orders[100]['shipping_address_1']], 'nothing invented');
 });
 
 check('one product agreed at two prices stays two lines', function () {
@@ -279,6 +394,14 @@ check('a line without its required option is placed and named', function () use 
     assertSame([201, [1]], [$status, $json['options_missing'] ?? null], json_encode($json));
 });
 check('refuses an option of another product', fn () => pricedRefused($pricedOnly(['option' => '5:50']), 'unknown_option', 1));
+check('refuses one option with two values, except a checkbox', function () use ($pricedOnly) {
+    pricedRefused($pricedOnly(['productId' => 42, 'option' => '5:50,5:51']), 'option_twice', 1);
+    $db = new PricedDb();
+    $db->optionType = 'checkbox';
+    assertSame(201, pricedCall($db, pricedQuote($pricedOnly(['productId' => 42, 'option' => '5:50,5:51'])))[0], 'a checkbox takes both');
+    assertSame(['Large', 'Small'], array_column($db->orders[100]['products'][1]['option'], 'value'), 'both values');
+    pricedRefused($pricedOnly(['productId' => 42, 'option' => '5:50,5:50']), 'option_twice', 1);
+});
 check('refuses a product this store does not sell, or has disabled', function () use ($pricedOnly) {
     pricedRefused($pricedOnly(['productId' => 99]), 'unknown_product', 1);
     pricedRefused($pricedOnly(['productId' => 43]), 'product_disabled', 1);

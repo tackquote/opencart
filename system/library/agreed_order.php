@@ -36,6 +36,12 @@ class AgreedOrder
     /** `<product_option_id>:<product_option_value_id>`, comma joined, as the option grid names one. */
     private const OPTION = '/^[1-9]\d{0,9}:[1-9]\d{0,9}(?:,[1-9]\d{0,9}:[1-9]\d{0,9}){0,9}$/D';
 
+    /** An address's parts and the size of their columns (`order`.`payment_*`, 4.0.2.3 and 4.1.0.4). */
+    private const ADDRESS = [
+        'firstName' => 32, 'lastName' => 32, 'company' => 60, 'street' => 128, 'street2' => 128,
+        'city' => 128, 'region' => 128, 'postcode' => 10, 'country' => 2, 'phone' => 32,
+    ];
+
     /** The quote's own amounts, in the order they are added up. */
     private const AMOUNTS = ['discount', 'charges', 'shipping', 'tax', 'total'];
 
@@ -71,6 +77,8 @@ class AgreedOrder
             'lastname' => self::text($customer['lastName'] ?? '', 32),
             'currency' => $currency,
             'comment' => self::text($data['note'] ?? '', 1000),
+            'billing' => self::address($data['billingAddress'] ?? null),
+            'shipping' => self::address($data['shippingAddress'] ?? null),
             'lines' => [],
         ];
         foreach (self::AMOUNTS as $key) {
@@ -181,6 +189,26 @@ class AgreedOrder
     public static function refuse(string $code, string $message, ?int $line = null): array
     {
         return ['error' => $code, 'message' => $message, 'line' => $line];
+    }
+
+    /**
+     * An address of the quote, each part cut to its `order` column, or null without a street
+     * and a country. Nothing is filled in for a part the quote does not have.
+     *
+     * @return array<string, string>|null
+     */
+    private static function address($data): ?array
+    {
+        if (!is_array($data)) {
+            return null;
+        }
+        $address = [];
+        foreach (self::ADDRESS as $key => $max) {
+            $address[strtolower($key)] = self::text($data[$key] ?? '', $max);
+        }
+        $address['country'] = strtoupper($address['country']);
+
+        return $address['street'] === '' || preg_match('/^[A-Z]{2}$/D', $address['country']) !== 1 ? null : $address;
     }
 
     /** A plain amount as its own text, or null. A float is not taken: it has no exact text. */

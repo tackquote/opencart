@@ -345,8 +345,11 @@ class Order extends Controller
 
         // Move the order out of the "missing order" state (0) into the store's
         // configured default order status, so it appears in the merchant's
-        // normal order list. addHistory() with $notify = false does not email
-        // the buyer — TackQuote owns that conversation.
+        // normal order list. OpenCart DOES email the buyer its order confirmation
+        // here, whatever $notify says: its `mail/order` handler sends one on every
+        // move from status 0 to a real one (catalog/controller/mail/order.php
+        // `index()`, 4.0.2.3 and 4.1.0.4). $notify = false only keeps out the
+        // separate status-change email.
         $statusId = (int) $this->config->get('config_order_status_id');
 
         if ($statusId > 0) {
@@ -581,6 +584,7 @@ class Order extends Controller
         }
 
         $ledger->keep($order['reference'], $orderId, false);
+        // OpenCart emails the buyer its order confirmation here (see add()).
         $this->model_checkout_order->addHistory($orderId, $statusId, $order['comment'], false);
         $ledger->keep($order['reference'], $orderId, true);
         $this->answerPriced(201, 'Created', $orderId, false, array_values($incomplete));

@@ -692,8 +692,9 @@ Body is `application/x-www-form-urlencoded`:
   a short one.
 - An unknown/disabled `currency_code` is refused rather than defaulted.
 - The order lands on the store's configured default order status
-  (`config_order_status_id`) with `notify = false`, so the merchant sees a real
-  order and the buyer gets no OpenCart email — TackQuote owns that conversation.
+  (`config_order_status_id`), so the merchant sees a real order. OpenCart emails
+  the buyer its own order confirmation at that moment, as for any new order:
+  `notify = false` keeps out only the later status emails.
 - The order is attached to an existing customer account when the email matches
   exactly; **no account is created** (guest order, `customer_id = 0`, otherwise).
 - **No tax is calculated.** There is no shipping/payment address to resolve a

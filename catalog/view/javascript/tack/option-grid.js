@@ -156,6 +156,13 @@
     return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
   }
 
+  /** The shared grid's message colors, on a light and on a dark page. */
+  var MESSAGES = {
+    good: [[27, 110, 60, 1], [143, 216, 168, 1]],
+    bad: [[179, 38, 30, 1], [255, 180, 171, 1]],
+    warn: [[138, 75, 0, 1], [255, 204, 128, 1]],
+  };
+
   /** The theme's colors where they can be read, black or white where not. */
   function palette(theme) {
     var page = theme.page || [255, 255, 255, 1];
@@ -163,8 +170,16 @@
     var white = [255, 255, 255, 1];
     var ink = contrast(white, page) > contrast(black, page) ? white : black;
     var usable = contrast(theme.words, theme.fill) >= 4.5 && contrast(theme.fill, page) >= 3;
+    // On a mid-gray page green, red and amber cannot be read: the message is in the text's color.
+    function message(name) {
+      var own = MESSAGES[name][ink === white ? 1 : 0];
+      return contrast(own, page) >= 4.5 ? own : ink;
+    }
     return {
       page: page,
+      good: message('good'),
+      bad: message('bad'),
+      warn: message('warn'),
       text: contrast(theme.text, page) >= 4.5 ? theme.text : ink,
       accent: usable ? theme.fill : ink,
       onAccent: usable ? theme.words : page,
@@ -195,6 +210,9 @@
     var vars = {
       '--tq-bg': css(p.page),
       '--tq-color': css(p.text),
+      '--tq-good': css(p.good),
+      '--tq-bad': css(p.bad),
+      '--tq-warn': css(p.warn),
       '--tq-accent': css(p.accent),
       '--tq-accent-text': css(p.onAccent),
       '--tq-btn-radius': look ? look.borderTopLeftRadius : '',

@@ -26,6 +26,9 @@
  *   P12 read(): accept any quantity -> "half a piece".
  *   P13 buildOrderData(): drop `language_code` -> "the order carries the agreed prices".
  *   P14 OrderLedger::find(): read `tracking` only -> "an edit in OpenCart".
+ *   P24 OrderLedger::find(): drop the LOWER(email) condition -> "somebody else's order".
+ *   P25 OrderLedger::keep(): do not set `date_added` -> "changes the buyer's email".
+ *   P26 OrderLedger::find(): drop the 600 seconds branch -> "an order of version 1.8.0".
  *   P15 placePriced(): drop the `order_deleted` refusal -> "deleted in the store".
  *   P16 OrderLedger::find(): drop the `tracking` look of an unfinished start -> "stopped before its number".
  *   P17 OrderLedger::capabilities(): list it without usable() -> "without the lock or the table".
@@ -99,19 +102,24 @@ class PricedDb
             $this->ledger ??= [];
         } elseif (preg_match("/^REPLACE INTO `oc_tackquote_order` SET `reference` = '(\w+)'/", $sql, $m) === 1) {
             $this->ledger[$m[1]] = ['order_id' => 0, 'placed' => 0, 'date_added' => $this->now];
-        } elseif (preg_match("/^UPDATE `oc_tackquote_order` SET `order_id` = '(\d+)', `placed` = '(\d)' WHERE `reference` = '(\w+)'/", $sql, $m) === 1) {
-            if (isset($this->ledger[$m[3]])) {
-                $this->ledger[$m[3]] = ['order_id' => (int) $m[1], 'placed' => (int) $m[2]] + $this->ledger[$m[3]];
+        } elseif (preg_match("/^UPDATE `oc_tackquote_order` SET `order_id` = '(\d+)', `placed` = '(\d)'(, `date_added` = COALESCE\(\(SELECT `o`.`date_added` FROM `oc_order` `o` WHERE `o`.`order_id` = '\\1'\), `date_added`\))? WHERE `reference` = '(\w+)'/", $sql, $m) === 1) {
+            if (isset($this->ledger[$m[4]])) {
+                $made = $m[3] === '' ? null : ($this->orders[(int) $m[1]]['date_added'] ?? null);
+                $this->ledger[$m[4]] = ['order_id' => (int) $m[1], 'placed' => (int) $m[2]] + ($made === null ? [] : ['date_added' => $made]) + $this->ledger[$m[4]];
             }
         } elseif (preg_match("/FROM `oc_tackquote_order` .*`t`.`reference` = '(\w+)'/", $sql, $m) === 1) {
             if (isset($this->ledger[$m[1]])) {
                 $kept = $this->ledger[$m[1]];
                 $order = $this->orders[$kept['order_id']] ?? null;
                 // The statement's own conditions on the joined order.
+                $near = '`o`.`order_status_id` > 0 AND (`o`.`date_added` = `t`.`date_added`'
+                    . ' OR (ABS(TIMESTAMPDIFF(SECOND, `t`.`date_added`, `o`.`date_added`)) <= 600 AND LOWER(`o`.`email`) = LOWER(\'';
+                $email = preg_match("/LOWER\('([^']*)'\)/", $sql, $e) === 1 ? strtolower($e[1]) : null;
                 $joined = $order !== null && (strpos($sql, "`o`.`tracking` = '") === false
                     || $order['tracking'] === $m[1]
-                    || (strpos($sql, '`o`.`order_status_id` > 0 AND ABS(TIMESTAMPDIFF(SECOND, `t`.`date_added`, `o`.`date_added`)) <= 600') !== false
-                        && $order['order_status_id'] > 0 && abs($kept['date_added'] - $order['date_added']) <= 600));
+                    || (strpos($sql, $near) !== false && $order['order_status_id'] > 0
+                        && ($kept['date_added'] === $order['date_added']
+                            || (abs($kept['date_added'] - $order['date_added']) <= 600 && strtolower($order['email'] ?? '') === $email))));
                 $rows = [$kept + ['status' => $joined ? $order['order_status_id'] : null]];
             }
         } elseif (preg_match("/^SELECT `name` FROM `oc_order_status` WHERE `order_status_id` = '(\d+)'/", $sql, $m) === 1) {
@@ -186,6 +194,8 @@ class PricedOrderModel
             }
         }
         $id = 100 + count($this->db->orders);
+        // Later than the row of the ledger was started.
+        $this->db->now += 2;
         $this->db->orders[$id] = $data + ['order_status_id' => 0, 'date_added' => $this->db->now];
 
         return $id;
@@ -578,23 +588,43 @@ check('an order deleted in the store is said, not placed again', function () {
     assertSame([], $db->orders, 'nothing written');
 });
 
+check('an edit that changes the buyer\'s email does not hide the order', function () {
+    $db = new PricedDb();
+    pricedCall($db, pricedQuote());
+    $db->orders[100] = ['tracking' => '', 'email' => 'other@example.com'] + $db->orders[100];
+    [$status, $json] = pricedCall($db, pricedQuote());
+    assertSame([200, 100], [$status, $json['order_id'] ?? null], 'the first order again');
+});
+
+check('an order of version 1.8.0, kept with the time it started, is still found after an edit', function () {
+    $db = new PricedDb();
+    pricedCall($db, pricedQuote());
+    $db->ledger['tqo_0123456789abcdef01234567']['date_added'] = 1000000;
+    $db->orders[100]['tracking'] = '';
+    $db->orders[100]['email'] = strtoupper($db->orders[100]['email']);
+    [$status, $json] = pricedCall($db, pricedQuote());
+    assertSame([200, 100], [$status, $json['order_id'] ?? null], 'the first order again');
+    assertSame(1000002, $db->ledger['tqo_0123456789abcdef01234567']['date_added'], 'and kept with its own time now');
+});
+
 check('an id the store has given to somebody else\'s order is never ours', function () {
-    $shopper = static fn (int $status): array => ['tracking' => '', 'order_status_id' => $status, 'date_added' => 1005000, 'products' => ['theirs']];
-    foreach ([0, 1] as $status) {
+    $shopper = static fn (int $status, int $made): array => ['tracking' => '', 'order_status_id' => $status, 'date_added' => $made, 'email' => 'shopper@example.com', 'products' => ['theirs']];
+    // Another day, and the next minute.
+    foreach ([[0, 1005000], [1, 1005000], [0, 1000060], [1, 1000060]] as $theirs) {
         // Ours was placed, and deleted in the store.
         $db = new PricedDb();
         pricedCall($db, pricedQuote());
-        $db->orders[100] = $shopper($status);
+        $db->orders[100] = $shopper(...$theirs);
         [$code, $json] = pricedCall($db, pricedQuote());
         assertSame([409, 'order_deleted'], [$code, $json['code'] ?? null], 'placed: deleted in the store');
-        assertSame([$shopper($status), 0], [$db->orders[100], $db->edits], 'and theirs is left alone');
+        assertSame([$shopper(...$theirs), 0], [$db->orders[100], $db->edits], 'and theirs is left alone');
         // Ours was started only.
         $db = new PricedDb();
-        $db->orders[100] = $shopper($status);
+        $db->orders[100] = $shopper(...$theirs);
         $db->ledger = ['tqo_0123456789abcdef01234567' => ['order_id' => 100, 'placed' => 0, 'date_added' => 1000000]];
         [$code, $json] = pricedCall($db, pricedQuote());
         assertSame([201, 101], [$code, $json['order_id'] ?? null], 'started: an order of its own');
-        assertSame([$shopper($status), 0], [$db->orders[100], $db->edits], 'and theirs is left alone');
+        assertSame([$shopper(...$theirs), 0], [$db->orders[100], $db->edits], 'and theirs is left alone');
     }
 });
 
@@ -604,7 +634,7 @@ check('an order that stopped before its number was kept is found', function () {
     $db->ledger['tqo_0123456789abcdef01234567'] = ['order_id' => 0, 'placed' => 0];
     [$status, $json] = pricedCall($db, pricedQuote());
     assertSame([200, 100], [$status, $json['order_id'] ?? null], 'found by the reference core wrote');
-    assertSame(['order_id' => 100, 'placed' => 1], $db->ledger['tqo_0123456789abcdef01234567'], 'and kept now');
+    assertSame(['order_id' => 100, 'placed' => 1, 'date_added' => 1000002], $db->ledger['tqo_0123456789abcdef01234567'], 'and kept now');
 });
 
 check('a store without the lock or the table does not offer agreed prices', function () {

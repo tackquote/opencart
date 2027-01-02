@@ -539,7 +539,7 @@ class Order extends Controller
      */
     private function placePriced(OrderLedger $ledger, array $order, array $currency, int $statusId): void
     {
-        $existing = $ledger->find($order['reference']);
+        $existing = $ledger->find($order['reference'], $order['email']);
 
         if ($existing !== null && $existing['status'] === null && $existing['placed']) {
             $this->refuse(409, 'Conflict', AgreedOrder::refuse(

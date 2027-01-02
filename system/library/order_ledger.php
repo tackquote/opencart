@@ -87,19 +87,25 @@ class OrderLedger
      *
      * A database can give a deleted order's id to a shopper's checkout, and OpenCart keeps every
      * checkout that was not finished as an order without a status. So the id alone is not enough:
-     * the order has our reference, or, after an edit has dropped that, it has a status and was
-     * made in the minutes this table says (an edit leaves `date_added` alone).
+     * the order has our reference, or, after an edit has dropped that, it has a status and is as
+     * old as the order we kept (keep() holds its own `date_added`, which an edit leaves alone).
+     * Version 1.8.0 kept the time it started instead: for those rows the order is from the same
+     * minutes and for the buyer of this quote.
+     *
+     * @param string $email the buyer's, as the quote names it
      *
      * @return array{order_id: int, status: int|null, placed: bool}|null
      */
-    public function find(string $reference): ?array
+    public function find(string $reference, string $email): ?array
     {
         $reference = $this->db->escape($reference);
         $query = $this->db->query(
             "SELECT `t`.`order_id`, `t`.`placed`, `o`.`order_status_id` AS `status`"
             . " FROM `" . DB_PREFIX . self::TABLE . "` `t`"
             . " LEFT JOIN `" . DB_PREFIX . "order` `o` ON (`o`.`order_id` = `t`.`order_id` AND (`o`.`tracking` = '" . $reference . "'"
-            . " OR (`o`.`order_status_id` > 0 AND ABS(TIMESTAMPDIFF(SECOND, `t`.`date_added`, `o`.`date_added`)) <= 600)))"
+            . " OR (`o`.`order_status_id` > 0 AND (`o`.`date_added` = `t`.`date_added`"
+            . " OR (ABS(TIMESTAMPDIFF(SECOND, `t`.`date_added`, `o`.`date_added`)) <= 600"
+            . " AND LOWER(`o`.`email`) = LOWER('" . $this->db->escape($email) . "'))))))"
             . " WHERE `t`.`reference` = '" . $reference . "'"
         );
         $row = $query->row;
@@ -131,12 +137,14 @@ class OrderLedger
         );
     }
 
-    /** The order that was written for it, and whether it is finished. */
+    /** The order that was written for it, when that order was made, and whether it is finished. */
     public function keep(string $reference, int $orderId, bool $placed): void
     {
         $this->db->query(
             "UPDATE `" . DB_PREFIX . self::TABLE . "` SET `order_id` = '" . $orderId . "',"
-            . " `placed` = '" . ($placed ? 1 : 0) . "'"
+            . " `placed` = '" . ($placed ? 1 : 0) . "',"
+            . " `date_added` = COALESCE((SELECT `o`.`date_added` FROM `" . DB_PREFIX . "order` `o`"
+            . " WHERE `o`.`order_id` = '" . $orderId . "'), `date_added`)"
             . " WHERE `reference` = '" . $this->db->escape($reference) . "'"
         );
     }

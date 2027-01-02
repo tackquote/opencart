@@ -42,6 +42,9 @@ $_['error_empty_list']     = 'Your quote list is empty.';
 $_['error_too_many']       = 'A quote can hold up to 50 different products. Please split this into more than one request.';
 $_['error_too_many_options'] = 'A quote can hold up to 500 different options. Please split this into more than one request.';
 $_['error_option']         = 'One of the options on your list is no longer available. Remove it and try again.';
+// %1$s is the product, %2$s the names of its options that still need an answer.
+$_['error_choose']         = 'Choose or fill in the options of %1$s first: %2$s.';
+$_['error_option_gone']    = 'One of these options is no longer available. Reload the page and choose again.';
 $_['error_list_full']      = 'Your quote list is full. Send this request first, then start another.';
 $_['error_throttled']      = 'Too many quote requests from this browser. Please wait a few minutes and try again.';
 $_['error_not_configured'] = 'TackQuote is not configured on this store yet.';

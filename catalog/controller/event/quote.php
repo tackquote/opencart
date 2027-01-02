@@ -302,6 +302,7 @@ class Quote extends Controller
             // catalog/controller/quotemode.php and does not consult this value.
             'tackquote_quote_only' => $this->quoteOnlyApplies(),
             'tackquote_submit_url' => $this->url->link('extension/tack/module/tackquotes.quoteList', 'language=' . $this->config->get('config_language'), true),
+            'tackquote_row_url' => $this->url->link('extension/tack/module/tackquotes.row', 'language=' . $this->config->get('config_language'), true),
             'tackquote_asset_base' => 'extension/tack/catalog/view/',
             // In every script and style address: a returning shopper's browser would otherwise
             // keep the file of the version before.

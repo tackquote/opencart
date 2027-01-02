@@ -25,6 +25,8 @@
  *   G13 say(): drop the English load -> "reads English, never a key".
  *   G14 evaluate(): let layout() ask, or drop rulesBroken() -> "typed numbers never reach TackQuote".
  *   G15 countAsk(): always yes, or layout(): forget the old one -> "a robot walking through products".
+ *   G16 choose(): let a required option pass, keep an unknown value, forget a price, or send a
+ *       file's code; quoteList()/quote(): do not ask choose() -> "the product page's own button".
  *   G12 describe(): keep a price TackQuote sent -> "TackQuote's price never shows".
  */
 
@@ -712,6 +714,93 @@ check('an option that is gone is said, and nothing is sent', function () {
     ]);
     assertSame('One of the options on your list is no longer available. Remove it and try again.', $got['error'] ?? null, 'error');
     assertSame([], RecordingApiClient::$calls, 'nothing sent');
+});
+
+/** Post to quote() or row() as the product page does. */
+function gridChosen(Registry $registry, string $method, $chosen, int $quantity = 1): array
+{
+    $registry->get('request')->post = [
+        'email' => 'buyer@example.com', 'product_id' => '42', 'quantity' => (string) $quantity,
+        'option' => htmlspecialchars((string) json_encode((object) $chosen), ENT_COMPAT, 'UTF-8'),
+    ];
+    (new GridTestStorefront($registry))->$method();
+
+    return json_decode($registry->get('response')->output, true);
+}
+
+check('the product page\'s own button asks for the chosen options at their price, grid on or off', function () {
+    $registry = gridWorld(['module_tackquotes_option_grid' => 0]);
+    $registry->get('db')->rows = [['quantity' => '10', 'type' => 'F', 'price' => '15.0000']];
+    $got = gridChosen($registry, 'quote', ['5' => '51', '8' => '82'], 10);
+    assertTrue(isset($got['success']), json_encode($got));
+    assertSame([['sku' => 'TEE', 'name' => 'Work & Play Tee (Size: M, Color: Red & White)', 'quantity' => 10, 'unitPrice' => 36.0]],
+        RecordingApiClient::$calls[0]['lineItems'], 'line');
+});
+
+check('a required option without an answer is named, and nothing is sent', function () {
+    foreach ([[['8' => '81'], 'Color'], [[], 'Size, Color'], [['8' => '', '5' => []], 'Size, Color']] as [$chosen, $missing]) {
+        foreach (['quote', 'row'] as $method) {
+            $got = gridChosen(gridWorld(), $method, $chosen);
+            assertSame('Choose or fill in the options of Work & Play Tee first: ' . $missing . '.', $got['error'] ?? null, $method);
+        }
+        assertTrue(strpos($got['href'], 'product_id=42') !== false, 'the product\'s address');
+    }
+    // From a category tile.
+    $got = gridQuote(gridWorld(), [], [['product_id' => 42, 'quantity' => 1]]);
+    assertSame('Choose or fill in the options of Work & Play Tee first: Size, Color.', $got['error'] ?? null, 'list');
+    assertSame([], RecordingApiClient::$calls, 'nothing sent');
+});
+
+check('an answer the product does not have is refused', function () {
+    $gone = 'One of these options is no longer available. Reload the page and choose again.';
+    foreach ([['8' => '99', '5' => '51'], ['8' => ['81', '82'], '5' => '51'], ['8' => '81', '5' => '51', '77' => '1']] as $chosen) {
+        assertSame($gone, gridChosen(gridWorld(), 'quote', $chosen)['error'] ?? null, json_encode($chosen));
+    }
+    $registry = gridWorld();
+    $registry->get('model_catalog_product')->options[0]['product_option_value'][0]['quantity'] = '0';
+    assertSame($gone, gridChosen($registry, 'quote', ['8' => '81', '5' => '51'])['error'] ?? null, 'sold out, as the page leaves it out');
+    assertSame([], RecordingApiClient::$calls, 'nothing sent');
+});
+
+check('a list row has the grid\'s own id, name and shown price', function () {
+    assertSame(['option' => M_RED, 'name' => 'Work & Play Tee (Size: M, Color: Red & White)', 'price' => '55,20 EUR'],
+        gridChosen(gridWorld(), 'row', ['8' => '82', '5' => '51']), 'row');
+    assertSame('', gridChosen(gridWorld(['config_customer_price' => 1]), 'row', ['8' => '82', '5' => '51'])['price'], 'no price where the store hides it');
+});
+
+check('checkboxes, text and files can be quoted, and an option not required left out', function () {
+    $world = static function (): Registry {
+        $registry = gridWorld();
+        $registry->get('model_catalog_product')->options = [
+            gridOption(3, 'Extras', [gridValue(31, 'Bag', ['price' => '1.0000']), gridValue(32, 'Box', ['price' => '0.5000', 'price_prefix' => '-'])], 'checkbox'),
+            gridOption(4, 'Engraving', [], 'text'),
+            ['required' => '0'] + gridOption(6, 'Artwork', [], 'file'),
+        ];
+        $registry->set('model_tool_upload', new class {
+            public function getUploadByCode(string $code): array
+            {
+                return $code === 'c0de' ? ['name' => 'logo.png'] : [];
+            }
+        });
+
+        return $registry;
+    };
+    $row = gridChosen($world(), 'row', ['3' => ['32', '31'], '4' => 'Hi & <3', '6' => 'c0de']);
+    assertSame('Work & Play Tee (Extras: Bag, Extras: Box, Engraving: Hi & <3, Artwork: logo.png)', $row['name'], 'name');
+    $got = gridQuote($world(), [['product_id' => 42, 'option' => $row['option'], 'quantity' => 2]]);
+    assertTrue(isset($got['success']), json_encode($got));
+    assertSame([['sku' => 'TEE', 'name' => $row['name'], 'quantity' => 2, 'unitPrice' => 41.0]], RecordingApiClient::$calls[0]['lineItems'], 'line');
+    assertSame('Work & Play Tee (Extras: Bag, Engraving: 7)', gridChosen($world(), 'row', ['3' => ['31'], '4' => '7'])['name'], 'left out');
+    assertTrue(isset(gridChosen($world(), 'quote', ['3' => ['31'], '4' => '7', '6' => 'other'])['error']), 'a file the store does not have');
+});
+
+check('a product without options goes as before, with its id', function () {
+    $registry = gridWorld(['config_currency' => 'EUR']);
+    $registry->get('model_catalog_product')->options = [];
+    $registry->get('session')->data['currency'] = 'EUR';
+    assertSame(['option' => '', 'name' => 'Work & Play Tee', 'price' => ''], gridChosen($registry, 'row', []), 'row');
+    assertTrue(isset(gridQuote($registry, [], [['product_id' => 42, 'quantity' => 1]])['success']), 'sent');
+    assertSame('Work &amp; Play Tee', RecordingApiClient::$calls[0]['lineItems'][0]['name'], 'the line of before');
 });
 
 check('the quote list keeps its caps with options on it', function () {

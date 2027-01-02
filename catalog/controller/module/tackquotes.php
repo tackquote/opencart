@@ -120,7 +120,17 @@ class Tackquotes extends Controller
             $product = $this->model_catalog_product->getProduct($productId);
 
             if ($product) {
-                $lineItems[] = $this->productLine($product, $productId, $quantity);
+                $chosen = html_entity_decode((string) ($this->request->post['option'] ?? ''), ENT_QUOTES, 'UTF-8');
+                $grid = $this->optionGrid();
+                $row = $grid->choose($product, $chosen);
+                $error = $this->optionError($product, $row);
+                if ($error !== '') {
+                    $json['error'] = $error;
+                } else {
+                    $lineItems = $row['id'] === ''
+                        ? [$this->productLine($product, $productId, $quantity)]
+                        : (array) $grid->quoteLines($product, [$row['id'] => $quantity]);
+                }
             }
         }
 
@@ -140,11 +150,63 @@ class Tackquotes extends Controller
     }
 
     /**
+     * One row for the quote list, asked when a shopper presses "Add to Quote" on a product page
+     * or a category tile. Route: extension/tack/module/tackquotes.row
+     *
+     * Answers with the chosen options' own name and price, or with what still has to be chosen
+     * and the product's address. What is sent in the end is read from the catalog again.
+     */
+    public function row(): void
+    {
+        Words::load($this->load, 'extension/tack/module/tackquotes');
+        $this->load->model('catalog/product');
+
+        $productId = (int) ($this->request->post['product_id'] ?? 0);
+        $quantity = max(1, min(self::MAX_QUANTITY, (int) ($this->request->post['quantity'] ?? 1)));
+        $product = $productId > 0 ? $this->model_catalog_product->getProduct($productId) : [];
+        $json = ['error' => $this->language->get('error_product')];
+
+        if ($product) {
+            $grid = $this->optionGrid();
+            $row = $grid->choose($product, html_entity_decode((string) ($this->request->post['option'] ?? ''), ENT_QUOTES, 'UTF-8'));
+            $error = $this->optionError($product, $row);
+            $name = html_entity_decode((string) $product['name'], ENT_QUOTES, 'UTF-8');
+            $json = $error !== ''
+                ? [
+                    'error' => $error,
+                    'href' => html_entity_decode($this->url->link('product/product', 'language=' . $this->config->get('config_language') . '&product_id=' . $productId), ENT_QUOTES, 'UTF-8'),
+                ]
+                : [
+                    'option' => $row['id'],
+                    'name' => $row['name'] === '' ? $name : $name . ' (' . $row['name'] . ')',
+                    'price' => $row['id'] === '' ? '' : $grid->priceShown($product, $row, $quantity),
+                ];
+        }
+
+        $this->response->addHeader('Content-Type: application/json');
+        $this->response->setOutput(json_encode($json));
+    }
+
+    /** @param array<string, mixed>|null $row OptionGrid::choose() */
+    private function optionError(array $product, ?array $row): string
+    {
+        if ($row === null) {
+            return $this->language->get('error_option_gone');
+        }
+
+        return $row['missing'] === '' ? '' : sprintf(
+            $this->language->get('error_choose'),
+            html_entity_decode((string) $product['name'], ENT_QUOTES, 'UTF-8'),
+            $row['missing']
+        );
+    }
+
+    /**
      * AJAX action for the multi-product quote list. Route:
      * extension/tack/module/tackquotes.quoteList
      *
      * Accepts `items[N][product_id]` + `items[N][quantity]`, and `option_items` for lines
-     * from the size and color grid, and NOTHING ELSE about the products. Every price, name
+     * with options, from the grid or the product page, and NOTHING ELSE about the products. Every price, name
      * and SKU is re-read from the catalog here.
      *
      * `option_items` is one JSON text, `[{product_id, option, quantity}]`: as separate fields
@@ -215,10 +277,18 @@ class Tackquotes extends Controller
                     continue;
                 }
 
+                // From a category page, or a list kept since before the product had options.
+                $error = $this->optionError($product, $this->optionGrid()->choose($product, ''));
+
+                if ($error !== '') {
+                    $json['error'] = $error;
+                    break;
+                }
+
                 $lineItems[] = $this->productLine($product, $productId, max(1, min(self::MAX_QUANTITY, $quantity)));
             }
 
-            foreach ($optionItems as $productId => $lines) {
+            foreach ($json ? [] : $optionItems as $productId => $lines) {
                 $grid = $this->optionGrid();
                 $product = $grid->product($productId);
                 $priced = $product === null ? null : $grid->quoteLines($product, $lines);

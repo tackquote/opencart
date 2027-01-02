@@ -44,6 +44,13 @@ exactly these names.
 > invariant from `scripts/package-integrations.sh`; that script is not part of this
 > repository — `scripts/package.sh` builds the artifacts here.)
 
+> **Next release.** "Add to Quote" and "Request a Quote" on a product with options ask for the
+> options the shopper chose: they are in the name of the quote line, at the price your cart would
+> charge for them. Before, the quote had the product's own name and base price. A required option
+> that is not chosen is named to the shopper, and the quote button on a category page opens the
+> product first, as your store's own Add to Cart does. Of an uploaded file the quote has the
+> name; the file itself is under System > Maintenance > Uploads.
+
 > **New in 1.7.1 (2027-01-02).** Messages, order limits and quantity boxes of the size and color
 > grid can now be read on gray page backgrounds. White, light and dark pages look as before.
 > After an update shoppers get the new scripts and styles at once, not the ones their browser kept.

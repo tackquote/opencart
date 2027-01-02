@@ -912,6 +912,11 @@ class ProductModel
             'price' => '12.5000',
         ];
     }
+
+    public function getOptions(int $productId): array
+    {
+        return [];
+    }
 }
 
 /** Records the outbound request instead of performing it. */

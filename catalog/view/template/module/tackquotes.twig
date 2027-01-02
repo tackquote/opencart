@@ -68,6 +68,15 @@
       body.set('note', note);
       body.set('quantity', quantity);
       body.set('product_id', productId);
+      // The options chosen on the product page, as `{option id: value, or [values]}`.
+      var chosen = {};
+      Array.prototype.forEach.call(document.querySelectorAll('[name^="option["]'), function (field) {
+        var id = /^option\[(\d+)\](\[\])?$/.exec(field.name);
+        if (!id || field.disabled || ((field.type === 'radio' || field.type === 'checkbox') && !field.checked)) return;
+        if (id[2]) (chosen[id[1]] = chosen[id[1]] || []).push(field.value);
+        else chosen[id[1]] = field.value;
+      });
+      body.set('option', JSON.stringify(chosen));
 
       fetch(ajaxUrl, {
         method: 'post',

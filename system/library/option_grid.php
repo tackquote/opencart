@@ -118,12 +118,23 @@ class OptionGrid
      * Only when TackQuote lists the capability: an older one refuses a field it does not
      * know, and the quote request with it.
      *
+     * Select and radio choices are named themselves; any other choice, and none, is kept here
+     * and named by its row (ChosenOptions).
+     *
+     * @param array<string, mixed> $combination choose()
+     *
      * @return array<string, string>
      */
-    public function storeIds(int $productId, string $option = ''): array
+    public function storeIds(int $productId, array $combination): array
     {
         if (!$this->support()['store_ids']) {
             return [];
+        }
+        $option = '';
+        if (self::isId($combination['id'])) {
+            $option = $combination['id'];
+        } elseif ($combination['choice'] !== null) {
+            $option = (new ChosenOptions($this->registry->get('db')))->keep($productId, $combination['choice']);
         }
 
         return ['storeProductId' => (string) $productId] + ($option !== '' ? ['storeOption' => $option] : []);
@@ -427,9 +438,7 @@ class OptionGrid
                 'name' => self::plain(($product['name'] ?? '') . ' (' . $combination['name'] . ')', 500),
                 'quantity' => $quantity,
                 'unitPrice' => $currency->price($price),
-                // Only select and radio choices can be named for the order of the quote. With a
-                // text, a file or ticked boxes a person must place it, so the line names nothing.
-            ] + (self::isId((string) $id) ? $this->storeIds((int) $product['product_id'], (string) $id) : []);
+            ] + $this->storeIds((int) $product['product_id'], $combination);
         }
 
         return $out;
@@ -442,9 +451,11 @@ class OptionGrid
      *
      * @param string $chosen a combination id, or JSON `{option id: value id, [value ids] or text}`
      *
-     * @return array{id: string, name: string, extra: float, missing: string}|null the chosen
-     *         options in one way of writing them ('' for none), or in `missing` the names of
-     *         the required ones without an answer; null when one is not this product's (any more)
+     * @return array{id: string, name: string, extra: float, missing: string, choice: array<string, array>|null}|null
+     *         the chosen options in one way of writing them ('' for none), or in `missing` the
+     *         names of the required ones without an answer; `choice` is what ChosenOptions
+     *         keeps, null for a product without options; null when one is not this product's
+     *         (any more)
      */
     public function choose(array $product, string $chosen): ?array
     {
@@ -459,11 +470,13 @@ class OptionGrid
         $missing = [];
         $extra = 0.0;
         $simple = true;
+        $choice = null;
         foreach ($this->model('catalog/product')->getOptions((int) ($product['master_id'] ?? 0) ?: (int) $product['product_id']) as $option) {
             $id = (int) $option['product_option_id'];
             if (isset($fixed[$id])) {
                 continue;
             }
+            $choice ??= ['values' => [], 'texts' => [], 'files' => []];
             $answer = $posted[$id] ?? [];
             unset($posted[$id]);
             $name = self::plain($option['name'], 255);
@@ -476,12 +489,15 @@ class OptionGrid
             $type = $option['type'] ?? '';
             if (!in_array($type, ['select', 'radio', 'checkbox'], true)) {
                 $text = $answer[0];
-                if ($type === 'file') {
+                if ($type !== 'file') {
+                    $choice['texts'][$id] = $text;
+                } else {
                     $upload = $this->model('tool/upload')->getUploadByCode($text);
                     $text = self::plain($upload['name'] ?? '', 200);
                     if ($text === '') {
                         return null;
                     }
+                    $choice['files'][$id] = $text;
                 }
                 $simple = false;
                 $known[$id] = $answer[0];
@@ -512,6 +528,7 @@ class OptionGrid
             sort($ids);
             $simple = $simple && $type !== 'checkbox';
             $known[$id] = $type === 'checkbox' ? $ids : $ids[0];
+            $choice['values'][$id] = $ids;
         }
         if ($posted) {
             return null;
@@ -523,6 +540,7 @@ class OptionGrid
             'name' => implode(', ', $words),
             'extra' => $extra,
             'missing' => implode(', ', $missing),
+            'choice' => $choice,
         ];
     }
 

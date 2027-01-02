@@ -128,7 +128,7 @@ class Tackquotes extends Controller
                     $json['error'] = $error;
                 } else {
                     $lineItems = $row['id'] === ''
-                        ? [$this->productLine($product, $productId, $quantity)]
+                        ? [$this->productLine($product, $productId, $quantity, $row)]
                         : (array) $grid->quoteLines($product, [$row['id'] => $quantity]);
                 }
             }
@@ -278,14 +278,15 @@ class Tackquotes extends Controller
                 }
 
                 // From a category page, or a list kept since before the product had options.
-                $error = $this->optionError($product, $this->optionGrid()->choose($product, ''));
+                $row = $this->optionGrid()->choose($product, '');
+                $error = $this->optionError($product, $row);
 
                 if ($error !== '') {
                     $json['error'] = $error;
                     break;
                 }
 
-                $lineItems[] = $this->productLine($product, $productId, max(1, min(self::MAX_QUANTITY, $quantity)));
+                $lineItems[] = $this->productLine($product, $productId, max(1, min(self::MAX_QUANTITY, $quantity)), $row);
             }
 
             foreach ($json ? [] : $optionItems as $productId => $lines) {
@@ -473,10 +474,11 @@ class Tackquotes extends Controller
      * still knows the product by its model, and by storeIds() for the order of the quote.
      *
      * @param array<string, mixed> $product
+     * @param array<string, mixed> $row     OptionGrid::choose()
      *
      * @return array<string, mixed>
      */
-    private function productLine(array $product, int $productId, int $quantity): array
+    private function productLine(array $product, int $productId, int $quantity, array $row): array
     {
         $currency = new QuoteCurrency($this->registry);
         $line = [
@@ -486,9 +488,10 @@ class Tackquotes extends Controller
             'unitPrice' => $currency->price((float) ($product['price'] ?? 0)),
         ];
 
-        return $line + ($currency->isStorePrice()
-            ? ['externalProductId' => (string) $productId]
-            : $this->optionGrid()->storeIds($productId));
+        // With options, the line says that none was chosen: its order would ask otherwise.
+        $synced = $currency->isStorePrice() ? ['externalProductId' => (string) $productId] : [];
+
+        return $line + $synced + ($synced && $row['choice'] === null ? [] : $this->optionGrid()->storeIds($productId, $row));
     }
 
     /**

@@ -57,6 +57,10 @@ class PricedDb
     /** PostgreSQL: no GET_LOCK() and not this CREATE TABLE. */
     public bool $postgres = false;
     public string $optionType = 'select';
+    /** @var array<int, array<string, mixed>> more options of product 42 */
+    public array $moreOptions = [];
+    /** Product 42 is a variant of 41, which has the options, and fixes these of them. */
+    public ?string $variantOf41 = null;
     public string $mailView = 'order_add';
     /** @var array<int, array<string, string>> the order emails core would send */
     public array $mails = [];
@@ -75,6 +79,10 @@ class PricedDb
 
     public function query(string $sql)
     {
+        $kept = ChoiceRows::answer($sql);
+        if ($kept !== null) {
+            return $kept;
+        }
         $rows = [];
         if ($this->postgres && preg_match('/GET_LOCK|CREATE TABLE/', $sql) === 1) {
             throw new RuntimeException('Error: syntax');
@@ -111,20 +119,30 @@ class PricedDb
         } elseif (strpos($sql, '`oc_product_to_store`') !== false) {
             foreach ([[40, 1, 'iPhone'], [42, 1, 'Cinema'], [43, 0, 'Gone']] as [$id, $status, $name]) {
                 if (preg_match('/\(([\d,]+)\)$/', $sql, $m) === 1 && in_array((string) $id, explode(',', $m[1]), true)) {
-                    $rows[] = ['product_id' => $id, 'master_id' => 0, 'model' => 'M' . $id, 'status' => $status, 'name' => $name];
+                    $variant = $id === 42 && $this->variantOf41 !== null;
+                    $rows[] = ['product_id' => $id, 'master_id' => $variant ? 41 : 0, 'override' => $variant ? $this->variantOf41 : '', 'model' => 'M' . $id, 'status' => $status, 'name' => $name];
                 }
             }
         } elseif (strpos($sql, '`oc_product_option` ') !== false) {
             $rows = [
                 ['product_id' => 42, 'product_option_id' => 5, 'required' => 1, 'type' => $this->optionType, 'name' => 'Size'],
                 ['product_id' => 42, 'product_option_id' => 6, 'required' => 0, 'type' => 'radio', 'name' => 'Color'],
+                ...$this->moreOptions,
             ];
+            if ($this->variantOf41 !== null) {
+                $rows = strpos($sql, '41') === false ? [] : array_map(static fn (array $row): array => ['product_id' => 41] + $row, $rows);
+            }
         } elseif (strpos($sql, '`oc_product_option_value` ') !== false) {
             $rows = [
                 ['product_id' => 42, 'product_option_id' => 5, 'product_option_value_id' => 50, 'name' => 'Large'],
                 ['product_id' => 42, 'product_option_id' => 5, 'product_option_value_id' => 51, 'name' => 'Small'],
                 ['product_id' => 42, 'product_option_id' => 6, 'product_option_value_id' => 60, 'name' => 'Red'],
+                ['product_id' => 42, 'product_option_id' => 7, 'product_option_value_id' => 70, 'name' => 'Gift box'],
+                ['product_id' => 42, 'product_option_id' => 7, 'product_option_value_id' => 71, 'name' => 'Ribbon'],
             ];
+            if ($this->variantOf41 !== null) {
+                $rows = array_map(static fn (array $row): array => ['product_id' => 41] + $row, $rows);
+            }
         } elseif (preg_match("/`o`.`order_id` = '(\d+)'/", $sql, $m) === 1) {
             $order = $this->orders[(int) $m[1]];
             $rows = [[
@@ -466,6 +484,71 @@ check('refuses an order that does not add up', fn () => pricedRefused(['total' =
 check('a line without its required option is placed and named', function () use ($pricedOnly) {
     [$status, $json] = pricedCall(new PricedDb(), pricedQuote($pricedOnly(['productId' => 42])));
     assertSame([201, [1]], [$status, $json['options_missing'] ?? null], json_encode($json));
+});
+
+/** An order of product 42 with this choice kept for it, and the store it is placed in. */
+function pricedChoice(array $pricedOnlyLine, array $choice, ?PricedDb $db = null): array
+{
+    $db ??= new PricedDb();
+    $db->moreOptions = [
+        ['product_id' => 42, 'product_option_id' => 7, 'required' => 0, 'type' => 'checkbox', 'name' => 'Extras'],
+        ['product_id' => 42, 'product_option_id' => 8, 'required' => 0, 'type' => 'text', 'name' => 'Engraving'],
+        ['product_id' => 42, 'product_option_id' => 9, 'required' => 0, 'type' => 'file', 'name' => 'Logo &amp; art'],
+    ];
+    $option = (new \Opencart\System\Library\Extension\Tack\ChosenOptions($db))->keep(42, $choice + ['values' => [], 'texts' => [], 'files' => []]);
+    $pricedOnlyLine['lines'][1]['option'] = $option;
+    [$status, $json] = pricedCall($db, pricedQuote($pricedOnlyLine));
+
+    return [$status, $json, $db, $pricedOnlyLine];
+}
+
+check('ticked boxes and a text are on the order as core writes them', function () use ($pricedOnly) {
+    [$status, $json, $db] = pricedChoice($pricedOnly(['productId' => 42]), [
+        'values' => [5 => ['50'], 7 => ['70', '71']], 'texts' => [8 => 'For "Bea" <b>'],
+    ]);
+    assertSame([201, [], []], [$status, $json['options_missing'] ?? null, (array) ($json['options_missing_names'] ?? null)], json_encode($json));
+    $rows = $db->orders[100]['products'][1]['option'];
+    assertSame(['Large', 'Gift box', 'Ribbon', 'For &quot;Bea&quot; &lt;b&gt;'], array_column($rows, 'value'), 'every choice, and no markup for the admin');
+    assertSame([50, 70, 71, 0], array_column($rows, 'product_option_value_id'), 'ids');
+    assertSame(['select', 'checkbox', 'checkbox', 'text'], array_column($rows, 'type'), 'types');
+});
+
+check('a file is named for the seller, also when the request is sent again', function () use ($pricedOnly) {
+    [$status, $json, $db, $over] = pricedChoice($pricedOnly(['productId' => 42]), ['values' => [5 => ['50']], 'files' => [9 => 'logo.pdf']]);
+    assertSame([201, [1], ['1' => ['Logo & art']]], [$status, $json['options_missing'], $json['options_missing_names']], json_encode($json));
+    [$status, $json] = pricedCall($db, pricedQuote($over));
+    assertSame([200, true, [1], ['1' => ['Logo & art']]], [$status, $json['replayed'], $json['options_missing'], $json['options_missing_names']], json_encode($json));
+    assertSame(1, count($db->orders), 'one order');
+});
+
+check('options left out on purpose are no warning, a line that does not say is one', function () use ($pricedOnly) {
+    $line = $pricedOnly(['productId' => 42]);
+    assertSame([], pricedChoice($line, ['values' => [5 => ['50']]])[1]['options_missing'], 'chosen: size only');
+    $names = pricedChoice($line, [])[1]['options_missing_names'];
+    assertSame(['1' => ['Size']], $names, 'nothing chosen: the required one');
+    foreach (['a line without options' => '', 'a choice that is gone' => '9999999999:77777'] as $label => $option) {
+        $db = new PricedDb();
+        $line['lines'][1]['option'] = $option;
+        $json = pricedCall($db, pricedQuote($line))[1];
+        assertSame(['1' => ['Size', 'Color']], $json['options_missing_names'] ?? null, $label);
+    }
+    // A choice made for another product says nothing about this one.
+    $option = (new \Opencart\System\Library\Extension\Tack\ChosenOptions(new PricedDb()))->keep(40, ['values' => [], 'texts' => [], 'files' => []]);
+    $line['lines'][1]['option'] = $option;
+    assertSame([1], pricedCall(new PricedDb(), pricedQuote($line))[1]['options_missing'], 'another product\'s choice');
+});
+
+check('a kept text whose option is gone is refused, like any other option', function () use ($pricedOnly) {
+    [$status, $json, $db] = pricedChoice($pricedOnly(['productId' => 42]), ['values' => [5 => ['50']], 'texts' => [88 => 'x']]);
+    assertSame([422, 'unknown_option', 1, []], [$status, $json['code'], $json['line'], $db->orders], json_encode($json));
+});
+
+check('a variant takes the options of its master product, less the ones it fixes', function () use ($pricedOnly) {
+    $db = new PricedDb();
+    $db->variantOf41 = '{"variant":{"5":1}}';
+    [$status, $json] = pricedCall($db, pricedQuote($pricedOnly(['productId' => 42, 'option' => '6:60'])));
+    assertSame([201, []], [$status, $json['options_missing'] ?? null], json_encode($json));
+    assertSame(['Red'], array_column($db->orders[100]['products'][1]['option'], 'value'), 'its own choice');
 });
 check('refuses an option of another product', fn () => pricedRefused($pricedOnly(['option' => '5:50']), 'unknown_option', 1));
 check('refuses one option with two values, except a checkbox', function () use ($pricedOnly) {

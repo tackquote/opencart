@@ -28,7 +28,9 @@ use Opencart\System\Engine\Action;
 use Opencart\System\Engine\Controller;
 use Opencart\System\Library\Extension\Tack\AgreedOrder;
 use Opencart\System\Library\Extension\Tack\ApiGuard;
+use Opencart\System\Library\Extension\Tack\ChosenOptions;
 use Opencart\System\Library\Extension\Tack\OrderLedger;
+use Opencart\System\Library\Extension\Tack\QuoteOnly;
 use Opencart\System\Library\Extension\Tack\Words;
 
 class Order extends Controller
@@ -70,7 +72,7 @@ class Order extends Controller
         $total = (int) ($totalQuery->row['total'] ?? 0);
 
         $query = $this->db->query(
-            "SELECT `o`.`order_id`, `o`.`total`, `o`.`currency_code`, `o`.`currency_value`,"
+            "SELECT `o`.`order_id`, `o`.`total`, `o`.`currency_code`, `o`.`currency_value`, `o`.`order_status_id`,"
             . " `o`.`date_added`, `o`.`comment`, `os`.`name` AS `order_status`"
             . " FROM `" . DB_PREFIX . "order` `o`"
             . " LEFT JOIN `" . DB_PREFIX . "order_status` `os`"
@@ -80,6 +82,7 @@ class Order extends Controller
             . " LIMIT " . (int) (($paging['page'] - 1) * $limit) . "," . (int) $limit
         );
 
+        $paidStatuses = $this->paidStatuses();
         $orders = [];
         $orderIds = [];
         $rates = [];
@@ -105,6 +108,10 @@ class Order extends Controller
                 'order_status'  => (string) ($row['order_status'] ?? ''),
                 'total'         => number_format((float) $row['total'] * $rate, 4, '.', ''),
                 'currency_code' => (string) $row['currency_code'],
+                // The rate as stored. Without a usable one the amounts above are still in the
+                // store's own currency (1.0 is used), and TackQuote has to be able to see that.
+                'base_currency'  => (string) $this->config->get('config_currency'),
+                'currency_value' => isset($row['currency_value']) ? (string) $row['currency_value'] : null,
                 // ISO-8601 with offset. The column is a MySQL DATETIME in the
                 // server's local zone; handing "2026-01-02 03:04:05" to JS
                 // Date() is parsed as local-to-the-reader, which shifts the
@@ -113,6 +120,10 @@ class Order extends Controller
                 'comment'       => (string) $row['comment'],
                 'products'      => [],
             ];
+            // Left out while the seller has chosen no status: TackQuote then goes by the name.
+            if ($paidStatuses) {
+                $orders[$orderId]['paid'] = in_array((int) $row['order_status_id'], $paidStatuses, true);
+            }
         }
 
         if ($orderIds) {
@@ -151,6 +162,23 @@ class Order extends Controller
             'page'   => $paging['page'],
             'limit'  => $limit,
         ]);
+    }
+
+    /**
+     * The statuses the seller chose as "paid" that the store still has; none when nothing is chosen.
+     *
+     * @return int[]
+     */
+    private function paidStatuses(): array
+    {
+        $chosen = QuoteOnly::normaliseGroups($this->config->get('module_tackquotes_paid_statuses'));
+        if (!$chosen) {
+            return [];
+        }
+        $query = $this->db->query("SELECT DISTINCT `order_status_id` FROM `" . DB_PREFIX . "order_status`"
+            . " WHERE `order_status_id` IN (" . implode(',', $chosen) . ")");
+
+        return array_map('intval', array_column($query->rows, 'order_status_id'));
     }
 
     /**
@@ -411,15 +439,17 @@ class Order extends Controller
      *     lines: [ { productId, option?, quantity, unitPrice, lineTotal } ],
      *     discount, charges, shipping, tax, total, billingAddress?, shippingAddress? }
      * Amounts are text in the order's currency, prices without tax. `option` names the
-     * chosen options as the size and color grid does.
+     * chosen options as the size and color grid does, or the choice this store keeps for the
+     * line (ChosenOptions).
      *
      * Same token as every other route here, and nothing a shopper's browser can reach. The
      * agreed prices are TackQuote's; what is for sale, its options, the currency and the
      * sum are checked against this store, and an order that would not come to the agreed
      * total is refused before anything is written, naming the line.
      *
-     * 201 with the order (`options_missing` lists lines whose product needs an option that
-     * the quote does not name); 200 with the order already placed for this `reference`, so a
+     * 201 with the order (`options_missing` lists lines that are not complete: a required
+     * option or a file is not on the order, or the quote does not say what was chosen;
+     * `options_missing_names` names them, by line); 200 with the order already placed for this `reference`, so a
      * request sent twice places one order (`cancelled` when the store has cancelled it since);
      * else `{ error, code, line }`.
      */
@@ -516,7 +546,9 @@ class Order extends Controller
                 return;
             }
             $ledger->keep($order['reference'], $existing['order_id'], true);
-            $this->answerPriced(200, 'OK', $existing['order_id'], true);
+            // The first answer may never have arrived, and with it what the seller has to finish.
+            $this->agreedProducts($order['lines'], $incomplete);
+            $this->answerPriced(200, 'OK', $existing['order_id'], true, $incomplete);
 
             return;
         }
@@ -589,18 +621,18 @@ class Order extends Controller
         // OpenCart emails the buyer its order confirmation here (see add()).
         $this->confirm($orderId, $statusId, $order['comment']);
         $ledger->keep($order['reference'], $orderId, true);
-        $this->answerPriced(201, 'Created', $orderId, false, array_values($incomplete));
+        $this->answerPriced(201, 'Created', $orderId, false, $incomplete);
     }
 
     /**
      * The lines as `addOrder()` takes them, without prices, or what this store cannot sell.
      * Lines are never merged: the same product can be agreed at two prices.
      *
-     * A line can name a product whose options a person agreed in words. Its price is right,
-     * so it is placed and its index is given back for the seller to finish.
+     * A line can name a product whose options a person agreed in words, or a file. Its price is
+     * right, so it is placed and what is missing is given back for the seller to finish.
      *
-     * @param array<int, array<string, mixed>> $lines
-     * @param array<int, int>|null             $incomplete lines without a required option
+     * @param array<int, array<string, mixed>>   $lines
+     * @param array<int, array<int, string>>|null $incomplete line => the options not on the order
      *
      * @return array<int|string, mixed>
      */
@@ -612,7 +644,7 @@ class Order extends Controller
 
         $catalog = [];
         $query = $this->db->query(
-            "SELECT `p`.`product_id`, `p`.`master_id`, `p`.`model`, `p`.`status`, `pd`.`name`"
+            "SELECT `p`.`product_id`, `p`.`master_id`, `p`.`override`, `p`.`model`, `p`.`status`, `pd`.`name`"
             . " FROM `" . DB_PREFIX . "product_to_store` `p2s`"
             . " INNER JOIN `" . DB_PREFIX . "product` `p` ON (`p`.`product_id` = `p2s`.`product_id`)"
             . " LEFT JOIN `" . DB_PREFIX . "product_description` `pd`"
@@ -624,6 +656,13 @@ class Order extends Controller
         foreach ($query->rows as $row) {
             $catalog[(int) $row['product_id']] = $row;
         }
+
+        // A variant has the options of its master product, less the ones it fixes.
+        $owners = [];
+        foreach ($catalog as $id => $row) {
+            $owners[$id] = (int) $row['master_id'] ?: $id;
+        }
+        $ids = implode(',', array_unique($owners + [0]));
 
         $options = [];
         $query = $this->db->query(
@@ -656,6 +695,7 @@ class Order extends Controller
         }
 
         $products = [];
+        $choices = new ChosenOptions($this->db);
 
         foreach ($lines as $i => $line) {
             $productId = $line['productId'];
@@ -669,12 +709,30 @@ class Order extends Controller
                 return AgreedOrder::refuse('product_disabled', $n . 'product ' . $productId . ' is disabled in this store.', $i);
             }
 
-            $own = $options[$productId] ?? [];
+            $override = json_decode((string) ($row['override'] ?? ''), true);
+            $own = array_diff_key($options[$owners[$productId]] ?? [], (array) ($override['variant'] ?? []));
             $chosen = [];
             $answered = [];
+            $pairs = [];
+            $kept = ['texts' => [], 'files' => []];
+            $said = $line['option'] !== '';
 
-            foreach ($line['option'] === '' ? [] : explode(',', $line['option']) as $pair) {
-                [$optionId, $valueId] = array_map('intval', explode(':', $pair));
+            if (ChosenOptions::isKept($line['option'])) {
+                $found = $choices->find($line['option'], $productId);
+                $said = $found !== null;
+                $kept = $found ?? $kept;
+                foreach ($kept['values'] ?? [] as $optionId => $valueIds) {
+                    foreach ($valueIds as $valueId) {
+                        $pairs[] = [(int) $optionId, (int) $valueId];
+                    }
+                }
+            } elseif ($said) {
+                foreach (explode(',', $line['option']) as $pair) {
+                    $pairs[] = array_map('intval', explode(':', $pair));
+                }
+            }
+
+            foreach ($pairs as [$optionId, $valueId]) {
 
                 if (!isset($own[$optionId]['values'][$valueId])) {
                     return AgreedOrder::refuse('unknown_option', $n . 'the chosen option is no longer in this store.', $i);
@@ -695,9 +753,29 @@ class Order extends Controller
                 ];
             }
 
+            foreach ($kept['texts'] as $optionId => $text) {
+                $type = (string) ($own[$optionId]['type'] ?? '');
+
+                if (in_array($type, ['', 'select', 'radio', 'checkbox', 'file'], true)) {
+                    return AgreedOrder::refuse('unknown_option', $n . 'the chosen option is no longer in this store.', $i);
+                }
+                $answered[$optionId] = true;
+                $chosen[$optionId . ':'] = [
+                    'product_option_id'       => (int) $optionId,
+                    'product_option_value_id' => 0,
+                    'name'                    => (string) $own[$optionId]['name'],
+                    // As core's Request::clean() hands it to the cart: the admin prints it as it is.
+                    'value'                   => htmlspecialchars((string) $text, ENT_COMPAT, 'UTF-8'),
+                    'type'                    => $type,
+                ];
+            }
+
             foreach ($own as $optionId => $option) {
-                if ((int) $option['required'] === 1 && !isset($answered[$optionId])) {
-                    $incomplete[$i] = $i;
+                // Of a file the quote has the name only, and a line that does not say what was
+                // chosen may lack an option that is not required too.
+                if (!isset($answered[$optionId])
+                    && (!$said || isset($kept['files'][$optionId]) || (int) $option['required'] === 1)) {
+                    $incomplete[$i][] = html_entity_decode((string) $option['name'], ENT_QUOTES, 'UTF-8');
                 }
             }
 
@@ -721,7 +799,7 @@ class Order extends Controller
     /**
      * The order as this store now holds it, read back, so the total is the store's own.
      *
-     * @param array<int, int> $incomplete lines whose product still needs an option chosen
+     * @param array<int, array<int, string>> $incomplete line => the options not on the order
      */
     private function answerPriced(int $status, string $reason, int $orderId, bool $replayed, array $incomplete = []): void
     {
@@ -745,7 +823,8 @@ class Order extends Controller
             'total'           => number_format((float) ($row['total'] ?? 0) * $rate, $decimals, '.', ''),
             'currency_code'   => (string) ($row['currency_code'] ?? ''),
             'replayed'        => $replayed,
-            'options_missing' => $incomplete,
+            'options_missing' => array_keys($incomplete),
+            'options_missing_names' => (object) $incomplete,
             'cancelled'       => $this->isCancelled((int) ($row['order_status_id'] ?? 0)),
         ]);
     }

@@ -41,7 +41,26 @@
     return;
   }
 
+  // As many as the shopper set beside "Add to Cart", until they change it in this form.
+  var quantityEl = document.getElementById('tackquote-quantity');
+  var ownQuantity = false;
+  quantityEl.addEventListener('input', function () {
+    ownQuantity = true;
+  });
+
+  /** One message at a time: the one before it leaves the page, not only the eye. */
+  function say(el, text) {
+    [errorEl, successEl].forEach(function (one) {
+      one.textContent = one === el ? text : '';
+      one.style.display = one === el ? 'block' : 'none';
+    });
+  }
+
   openBtn.addEventListener('click', function () {
+    var box = document.getElementById('input-quantity');
+    var wanted = box ? parseInt(box.value, 10) : 0;
+    if (!ownQuantity && wanted > 0) quantityEl.value = String(wanted);
+    say(null);
     modal.style.display = 'flex';
   });
 
@@ -54,13 +73,12 @@
   if (submitBtn) {
     submitBtn.addEventListener('click', function () {
       var email = document.getElementById('tackquote-email').value;
-      var quantity = document.getElementById('tackquote-quantity').value;
+      var quantity = quantityEl.value;
       var note = document.getElementById('tackquote-note').value;
       var ajaxUrl = openBtn.getAttribute('data-ajax-url');
       var productId = openBtn.getAttribute('data-product-id');
 
-      errorEl.style.display = 'none';
-      successEl.style.display = 'none';
+      say(null);
       submitBtn.disabled = true;
 
       var body = new URLSearchParams();
@@ -87,17 +105,14 @@
         .then(function (json) {
           submitBtn.disabled = false;
           if (json.error) {
-            errorEl.textContent = json.error;
-            errorEl.style.display = 'block';
+            say(errorEl, json.error);
             return;
           }
-          successEl.textContent = json.success || 'Quote request sent.';
-          successEl.style.display = 'block';
+          say(successEl, json.success || 'Quote request sent.');
         })
         .catch(function () {
           submitBtn.disabled = false;
-          errorEl.textContent = 'Could not reach TackQuote. Please try again.';
-          errorEl.style.display = 'block';
+          say(errorEl, 'Could not reach TackQuote. Please try again.');
         });
     });
   }

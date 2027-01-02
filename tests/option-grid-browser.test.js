@@ -339,9 +339,35 @@ test('the layout module\'s button sends the chosen options too', async () => {
   let sent;
   const fetch = (_, options) => {
     sent = new URLSearchParams(options.body);
-    return Promise.resolve({ json: () => Promise.resolve({}) });
+    return answer ? Promise.resolve({ json: () => Promise.resolve(answer) }) : Promise.reject(new Error('offline'));
   };
+  let answer = { success: 'Sent' };
   vm.runInNewContext(script, { document, fetch, URLSearchParams });
   el['tackquote-submit'].on.click();
   assert.deepEqual(JSON.parse(sent.get('option')), { 8: '82', 3: ['31'] });
+
+  // The form follows the page's quantity until the shopper types one in it.
+  const open = el['tackquote-open-btn'];
+  const own = el['tackquote-quantity'];
+  for (const wanted of ['6', '9']) {
+    document.getElementById('input-quantity').value = wanted;
+    open.on.click();
+    assert.equal(own.value, wanted);
+  }
+  own.value = '3';
+  own.on.input();
+  open.on.click();
+  assert.equal(own.value, '3');
+
+  // Only the newest message is in the page.
+  const press = async () => {
+    el['tackquote-submit'].on.click();
+    await new Promise((resolve) => setImmediate(resolve));
+    return ['error', 'success'].map((id) => [el[`tackquote-${id}`].textContent, el[`tackquote-${id}`].style.display]);
+  };
+  assert.deepEqual(await press(), [['', 'none'], ['Sent', 'block']]);
+  answer = { error: 'Email missing' };
+  assert.deepEqual(await press(), [['Email missing', 'block'], ['', 'none']]);
+  answer = null;
+  assert.deepEqual(await press(), [['Could not reach TackQuote. Please try again.', 'block'], ['', 'none']]);
 });

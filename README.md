@@ -57,8 +57,15 @@ exactly these names.
 >   shopper is told which. The quote button on a category page opens the product first, as your
 >   store's own Add to Cart does. Of an uploaded file the quote has the name; the file itself is
 >   under System > Maintenance > Uploads.
-> - Long option names in the grid wrap instead of being cut, and the quote list button no longer
->   covers the grid's message or its buttons.
+> - **Ticked boxes, texts and dates are placed on the order too.** What cannot be, such as an uploaded
+>   file, TackQuote tells you to add.
+> - **Is the order paid?** A new setting, *Order statuses that mean the order is paid*, tells TackQuote
+>   when to mark the quote of an order paid (see *The feed routes*). It is empty after the update.
+> - The quote form of the layout module starts with the quantity the shopper set on the product page,
+>   and shows only the newest message.
+> - Long option names in the grid wrap instead of being cut, on a phone too. Small text in the grid can
+>   be read on gray pages. The quote list button no longer covers the grid's message or its buttons,
+>   and the message no longer touches the buttons.
 
 > **New in 1.7.1 (2027-01-02).** Messages, order limits and quantity boxes of the size and color
 > grid can now be read on gray page backgrounds. White, light and dark pages look as before.
@@ -247,6 +254,7 @@ exactly these names.
     ├── api_client.php                            store → TackQuote HTTP client
     ├── api_guard.php                             TackQuote → store auth/paging/JSON
     ├── agreed_order.php                          orders at the prices of an accepted quote
+    ├── chosen_options.php                        keeps chosen boxes, texts and files for the order
     ├── order_ledger.php                          which order was placed for which quote
     ├── option_grid.php                           the grid: options, prices, stock, cart
     └── quote_only.php                            who is quote-only, in one place
@@ -646,7 +654,8 @@ with `hash_equals()`.
 
 ```json
 { "orders": [ { "order_id": 51, "order_status": "Complete", "total": "99.5000",
-                "currency_code": "EUR", "date_added": "2026-02-02T10:00:00+00:00",
+                "currency_code": "EUR", "base_currency": "USD",
+                "currency_value": "0.92000000", "paid": true, "date_added": "2026-02-02T10:00:00+00:00",
                 "comment": "…",
                 "products": [ { "product_id": 42, "name": "Widget",
                                 "model": "MDL-42", "quantity": 2,
@@ -662,6 +671,14 @@ with `hash_equals()`.
   (`× currency_value`), because OpenCart stores them in the store's default
   currency and reporting the raw number next to `currency_code` would label a
   EUR order with a USD amount.
+- `base_currency` is the store's default currency, and `currency_value` the rate stored on the
+  order, exactly as in the column. Where that is 0, less, or empty, the amounts are still in
+  `base_currency`. If that is not the order's own currency, TackQuote lists the order as an error
+  of the sync instead of recording a wrong amount.
+- `paid` says whether the order's status is one you chose in the module's settings under *Order
+  statuses that mean the order is paid*. It is left out while you have chosen none, as installed;
+  TackQuote then goes by the name of the status, such as Complete or Paid. TackQuote reads orders every
+  2 hours, so also choose the statuses a paid order moves on to, such as Shipped.
 - `date_added` is ISO-8601 with an offset, not a bare MySQL `DATETIME`.
 
 ### `GET index.php?route=extension/tack/api/order.capabilities`
@@ -704,12 +721,14 @@ options as the size and color grid does (`<product option id>:<product option va
   quote has them. What the quote does not have stays blank.
 - The quote's discount and other charges are order total rows of OpenCart's `handling` type,
   because that one never writes to the customer's account. Shipping and tax have their own rows.
-- A product whose required option the quote does not name is still placed, and its line is in
-  `options_missing`; TackQuote tells the seller to choose it.
-- When every choice is from a list or radio buttons, TackQuote can name the options on the order it
-  places for the accepted quote. With ticked boxes, a text or a file it cannot. That order can then
-  be placed without those options. TackQuote tells you when a required option is missing, but not
-  for optional ones, so compare the order with the quote: the line's name there has all of them.
+- The quote buttons also let a shopper tick boxes, type a text, pick a date or upload a file. Such a
+  choice is kept in the extension's table `tackquote_choice`, and the quote line points to it. The
+  order gets the ticked boxes, texts and dates; an uploaded file it does not get.
+- A product with an option that could not be placed, or with a required one the quote does not name,
+  is still placed, and its line is in `options_missing`; TackQuote tells the seller to choose it.
+  `options_missing_names` has the names of those options for each line, optional ones too.
+- The table is made on install and on first use. It stays when the extension is uninstalled,
+  because open quotes point to it, and can hold text that shoppers typed.
 - Status, email and customer account are as for `order.add` below.
 
 ### `POST index.php?route=extension/tack/api/order.add`

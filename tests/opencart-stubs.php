@@ -253,6 +253,12 @@ class EventModel
     /** @var array<int, array<string, mixed>> */
     public array $added = [];
 
+    /** admin/model/localisation/order_status.php */
+    public function getOrderStatuses(): array
+    {
+        return [['order_status_id' => 5, 'name' => 'Complete']];
+    }
+
     /** @var array<int, string> */
     public array $deleted = [];
 

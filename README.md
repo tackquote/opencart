@@ -61,9 +61,11 @@ exactly these names.
 >   file, TackQuote tells you to add.
 > - **Is the order paid?** A new setting, *Order statuses that mean the order is paid*, tells TackQuote
 >   when to mark the quote of an order paid (see *The feed routes*). It is empty after the update.
+> - The quote form of the layout module takes five requests from one visitor in ten minutes, as the
+>   quote list already did.
 > - The quote form of the layout module starts with the quantity the shopper set on the product page,
 >   and shows only the newest message.
-> - Long option names in the grid wrap instead of being cut, on a phone too. Small text in the grid can
+> - Long option names in the grid and in the quote list wrap instead of being cut, on a phone too. Small text in the grid can
 >   be read on gray pages. The quote list button no longer covers the grid's message or its buttons,
 >   and the message no longer touches the buttons.
 
@@ -714,6 +716,13 @@ options as the size and color grid does (`<product option id>:<product option va
   `"replayed": true` and the order already placed, with `"cancelled": true` when the store has
   cancelled it since. An order deleted in the store is refused (`order_deleted`), not placed again.
   The table is made on install and on first use, and stays when the extension is uninstalled.
+- **The order is finished whatever its email does.** OpenCart sends the order email before it gives
+  the order its status. If the mail server refuses or is away, the order is still placed, the reason
+  is in the store's error log, and the answer has `"warnings": ["confirmation_email_not_sent"]`: that
+  email is not sent again, so write to the buyer yourself. An error of another extension that acts on
+  new orders is logged and does not stop the order either.
+- An order that stopped halfway answers `500` with the code `order_not_finished`, without paths or
+  other details. The next request finishes the same order, under the same number.
 - **An edit changes the money.** Saving an edit in Sales > Orders makes OpenCart calculate the
   order again at the store's own prices, without the quote's discount, shipping or tax.
 - `billingAddress` and `shippingAddress` (`firstName, lastName, company, street, street2, city,
@@ -727,8 +736,12 @@ options as the size and color grid does (`<product option id>:<product option va
 - A product with an option that could not be placed, or with a required one the quote does not name,
   is still placed, and its line is in `options_missing`; TackQuote tells the seller to choose it.
   `options_missing_names` has the names of those options for each line, optional ones too.
-- The table is made on install and on first use. It stays when the extension is uninstalled,
-  because open quotes point to it, and can hold text that shoppers typed.
+- The table `tackquote_choice` is made on install and on first use. It stays when the extension is
+  uninstalled, because open quotes point to it.
+- **Privacy.** `tackquote_choice` can hold text that shoppers typed and the names of their files, but
+  not who they are. The store cannot know which quotes are still open, so a row is deleted 24 months
+  after it was last part of a quote request, when a new one is kept. An order placed after that names
+  the options as missing. To remove a text sooner, delete its row in the database.
 - Status, email and customer account are as for `order.add` below.
 
 ### `POST index.php?route=extension/tack/api/order.add`
@@ -747,6 +760,7 @@ Body is `application/x-www-form-urlencoded`:
 - Unknown or disabled product ids **reject the whole order** rather than placing
   a short one.
 - An unknown/disabled `currency_code` is refused rather than defaulted.
+- If the order email fails, the order is placed all the same and `warnings` says so, as above.
 - The order lands on the store's configured default order status
   (`config_order_status_id`), so the merchant sees a real order. OpenCart emails
   the buyer its own order confirmation at that moment, as for any new order:

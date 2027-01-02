@@ -20,6 +20,10 @@
  *   G7 controller add(): drop the token -> "a request without the token adds nothing".
  *   G8 isSupported(): answer true for no answer -> "an older TackQuote is not asked".
  *   G9 quoteLines(): return the lines it knows -> "an option that is gone is said".
+ *   G16 storeIds(): drop the capability check -> "only when TackQuote takes them".
+ *   G17 sendQuote(): drop the second request -> "sent again without them".
+ *   G18 sendQuote(): drop the cache write -> "and left out from then on".
+ *   G19 sendQuote(): drop the `=== 400` check -> "any other failure is sent once".
  *   G10 storeProblems(): judge the minimum on one box -> "the minimum counts all options".
  *   G11 placeGrid(): drop fits() -> "a product with a text option gets no element".
  *   G13 say(): drop the English load -> "reads English, never a key".
@@ -705,6 +709,50 @@ check('a quote line carries the model, the options and the store\'s net price at
         ['sku' => 'TEE', 'name' => 'Work & Play Tee (Size: S, Color: Red & White)', 'quantity' => 4, 'unitPrice' => 30.0],
         ['sku' => 'TEE', 'name' => 'Work & Play Tee (Size: M, Color: Red & White)', 'quantity' => 6, 'unitPrice' => 36.0],
     ], RecordingApiClient::$calls[0]['lineItems'], 'lines');
+});
+
+check('a TackQuote that no longer takes the store ids still gets the quote', function () {
+    $registry = gridWorld();
+    GridTestClient::$capabilities = ['option_grid', 'store_line_ids'];
+    $client = new class('https://api.tackquote.com/v1', 'sk_live_grid') extends GridTestClient {
+        public int $status = 422;
+        public array $quotes = [];
+
+        public function createQuoteRequest(array $payload)
+        {
+            $this->quotes[] = $payload;
+            $named = isset($payload['lineItems'][0]['storeProductId']);
+            $this->lastFailure = $named ? ['status' => $this->status, 'code' => ''] : null;
+
+            return $named ? 'property storeProductId should not exist' : ['id' => 'q-1'];
+        }
+    };
+    $grid = new OptionGrid($registry, $client);
+    $lines = $grid->quoteLines($grid->product(42), [S_RED => 4]);
+    $payload = ['buyerEmail' => 'buyer@example.test', 'lineItems' => $lines];
+    assertTrue(is_string($grid->sendQuote($client, $payload)) && count($client->quotes) === 1, 'any other failure is sent once');
+    $client->status = 400;
+    assertSame(['id' => 'q-1'], $grid->sendQuote($client, $payload), 'sent again without them');
+    assertSame(['buyerEmail' => 'buyer@example.test', 'lineItems' => [
+        array_diff_key($lines[0], ['storeProductId' => 1, 'storeOption' => 1]),
+    ]], $client->quotes[2], 'nothing else changes');
+    assertSame([], $grid->storeIds(42, S_RED), 'and left out from then on');
+    assertTrue($grid->isSupported(), 'the grid itself stays');
+});
+
+check('a grid line names its product and options in the store, only when TackQuote takes them', function () {
+    $named = static function (?array $capabilities): array {
+        $registry = gridWorld();
+        GridTestClient::$capabilities = $capabilities;
+        $grid = new OptionGrid($registry, new GridTestClient('https://api.tackquote.com/v1', 'sk_live_grid'));
+        $line = $grid->quoteLines($grid->product(42), [S_RED => 4])[0];
+
+        return array_diff_key($line, array_flip(['sku', 'name', 'quantity', 'unitPrice']));
+    };
+    assertSame(['storeProductId' => '42', 'storeOption' => S_RED], $named(['option_grid', 'store_line_ids']), 'named');
+    // An older TackQuote refuses the whole request for a field it does not know.
+    assertSame([], $named(['option_grid']), 'an older TackQuote');
+    assertSame([], $named(null), 'no answer');
 });
 
 check('an option that is gone is said, and nothing is sent', function () {

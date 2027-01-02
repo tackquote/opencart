@@ -62,6 +62,7 @@ namespace Opencart\Catalog\Controller\Extension\Tack\Api;
 
 use Opencart\System\Engine\Controller;
 use Opencart\System\Library\Extension\Tack\ApiGuard;
+use Opencart\System\Library\Extension\Tack\OrderLedger;
 
 class Product extends Controller
 {
@@ -272,6 +273,8 @@ class Product extends Controller
             'truncated'  => $truncated,
             'next_page'  => $nextPage,
             'next_limit' => $nextLimit,
+            // Here too, so a catalog sync tells TackQuote without a request of its own.
+            'capabilities' => (new OrderLedger($this->db))->capabilities(),
         ]);
     }
 

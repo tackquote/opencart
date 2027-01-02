@@ -293,6 +293,10 @@ class Db
     {
         $this->queries[] = $sql;
 
+        if (strpos($sql, 'GET_LOCK') !== false) {
+            return (object) ['row' => ['got' => 1], 'rows' => []];
+        }
+
         if (stripos($sql, 'SELECT COUNT(*)') === 0) {
             return (object) ['row' => ['total' => count($this->rows)], 'rows' => []];
         }

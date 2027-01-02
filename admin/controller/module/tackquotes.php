@@ -33,6 +33,7 @@ use Opencart\System\Library\Extension\Tack\ApiClient;
 use Opencart\System\Library\Extension\Tack\Connect;
 use Opencart\System\Library\Extension\Tack\GeneralForms;
 use Opencart\System\Library\Extension\Tack\OptionGrid;
+use Opencart\System\Library\Extension\Tack\OrderLedger;
 use Opencart\System\Library\Extension\Tack\QuoteOnly;
 use Opencart\System\Library\Extension\Tack\RegistrationForm;
 use Opencart\System\Library\Extension\Tack\Words;
@@ -494,6 +495,13 @@ class Tackquotes extends Controller
     public function install(): void
     {
         $this->seedPlacementDefaults();
+
+        try {
+            (new OrderLedger($this->registry->get('db')))->ensure();
+        } catch (\Throwable $e) {
+            // Without the table the store does not offer agreed prices (order.capabilities),
+            // and everything else works. Never a failed install.
+        }
 
         $this->load->model('setting/event');
 

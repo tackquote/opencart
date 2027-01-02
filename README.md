@@ -7,7 +7,7 @@ An OpenCart 4.x extension with **two independent halves**:
 | Half | Direction | What it is |
 |------|-----------|------------|
 | **Quote button** | store → TackQuote | A "Request a Quote" button on product pages that posts to `POST /v1/integrations/opencart/quote-requests` on the TackQuote API, authenticated with a **TackQuote API key**. |
-| **Catalog / order feed** | TackQuote → store | JSON routes `index.php?route=extension/tack/api/{product.list,order.list,order.add}`, authenticated with a **feed token you generate in this store**. This is what `OpenCartService` in the TackQuote API calls to sync products, import orders and place quote-accepted orders. |
+| **Catalog / order feed** | TackQuote → store | JSON routes `index.php?route=extension/tack/api/{product.list,order.list,order.priced,order.add}`, authenticated with a **feed token you generate in this store**. This is what `OpenCartService` in the TackQuote API calls to sync products, import orders and place quote-accepted orders. |
 
 The two halves use **different secrets on purpose**. The API key lets this
 store talk to TackQuote; the feed token lets TackQuote talk to this store.
@@ -237,6 +237,8 @@ exactly these names.
 └── system/library/
     ├── api_client.php                            store → TackQuote HTTP client
     ├── api_guard.php                             TackQuote → store auth/paging/JSON
+    ├── agreed_order.php                          orders at the prices of an accepted quote
+    ├── order_ledger.php                          which order was placed for which quote
     ├── option_grid.php                           the grid: options, prices, stock, cart
     └── quote_only.php                            who is quote-only, in one place
 ```
@@ -653,7 +655,53 @@ with `hash_equals()`.
   EUR order with a USD amount.
 - `date_added` is ISO-8601 with an offset, not a bare MySQL `DATETIME`.
 
+### `GET index.php?route=extension/tack/api/order.capabilities`
+
+`{ "capabilities": ["priced_orders"] }`, or an empty list on a store that cannot hold the lock
+and the table below (PostgreSQL has no `GET_LOCK()`). TackQuote asks this before it places an order, and
+`product.list` answers the same list. An extension without it gets `order.add`, as before.
+
+### `POST index.php?route=extension/tack/api/order.priced`
+
+The order of an accepted quote, at the prices the buyer accepted. JSON body:
+
+```json
+{ "reference": "tqo_0123456789abcdef01234567",
+  "customer": { "email": "buyer@acme.com", "firstName": "Bea", "lastName": "Buyer" },
+  "currency": "EUR", "note": "TackQuote Q-000123",
+  "lines": [ { "productId": 7, "option": "5:50,6:60", "quantity": 10, "unitPrice": "17.9910", "lineTotal": "179.91" } ],
+  "discount": "5.00", "charges": "0.00", "shipping": "12.00", "tax": "8.00", "total": "194.91" }
+```
+
+Amounts are text in the order's currency, and prices are without tax. `option` names the chosen
+options as the size and color grid does (`<product option id>:<product option value id>`), and can be left out.
+
+- **The agreed prices are TackQuote's.** The route takes the same feed token as the others, which
+  no shopper's browser ever holds. The products, the options, the currency and the sum are checked
+  against this store.
+- **Never at another total.** The unit price times the quantity must be the line total, and the
+  lines, discount, charges, shipping and tax must add up to the total, in the currency's own
+  decimals. If not, nothing is written and the answer names the line:
+  `{ "error": "…", "code": "line_total_mismatch", "line": 0 }`.
+- **Sent twice, placed once.** The `reference` and its order are kept in the extension's own table
+  `tackquote_order`, which survives an edit of the order. A second request answers `200`,
+  `"replayed": true` and the order already placed, with `"cancelled": true` when the store has
+  cancelled it since. An order deleted in the store is refused (`order_deleted`), not placed again.
+  The table is made on install and on first use, and stays when the extension is uninstalled.
+- **An edit changes the money.** Saving an edit in Sales > Orders makes OpenCart calculate the
+  order again at the store's own prices, without the quote's discount, shipping or tax.
+- `billingAddress` and `shippingAddress` (`firstName, lastName, company, street, street2, city,
+  region, postcode, country, phone`, country as its ISO code) are written to the order when the
+  quote has them. What the quote does not have stays blank.
+- The quote's discount and other charges are order total rows of OpenCart's `handling` type,
+  because that one never writes to the customer's account. Shipping and tax have their own rows.
+- A product whose required option the quote does not name is still placed, and its line is in
+  `options_missing`; TackQuote tells the seller to choose it.
+- Status, email and customer account are as for `order.add` below.
+
 ### `POST index.php?route=extension/tack/api/order.add`
+
+The request an older TackQuote sends, and the one for an order without agreed totals.
 
 Body is `application/x-www-form-urlencoded`:
 `firstname, lastname, email, comment, currency_code, products[i][product_id], products[i][quantity]`.
@@ -668,8 +716,9 @@ Body is `application/x-www-form-urlencoded`:
   a short one.
 - An unknown/disabled `currency_code` is refused rather than defaulted.
 - The order lands on the store's configured default order status
-  (`config_order_status_id`) with `notify = false`, so the merchant sees a real
-  order and the buyer gets no OpenCart email — TackQuote owns that conversation.
+  (`config_order_status_id`), so the merchant sees a real order. OpenCart emails
+  the buyer its own order confirmation at that moment, as for any new order:
+  `notify = false` keeps out only the later status emails.
 - The order is attached to an existing customer account when the email matches
   exactly; **no account is created** (guest order, `customer_id = 0`, otherwise).
 - **No tax is calculated.** There is no shipping/payment address to resolve a
@@ -684,8 +733,8 @@ Body is `application/x-www-form-urlencoded`:
   following the link only lands somewhere useful if their session already has
   the items. Seeding a stranger's session from a server-to-server call is not
   something OpenCart supports.
-- **Order options/variants.** `order.add` places simple product lines only —
-  product options, subscriptions and vouchers are not carried.
+- **Subscriptions and vouchers** are not carried by either order route, and `order.add`
+  carries no product options.
 - **Multi-store.** The feed is scoped to the store OpenCart resolves for the
   request host. A second storefront needs its own TackQuote connection.
 - **No OpenCart Marketplace listing** and no OC3 package.

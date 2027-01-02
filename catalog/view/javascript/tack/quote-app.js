@@ -74,7 +74,7 @@
       }
       out.push({
         productId: id,
-        // A row from the size and color grid names its options; '' is the product itself.
+        // A row with options names them (OptionGrid::choose()); '' is the product itself.
         option: typeof row.option === 'string' ? row.option : '',
         sku: typeof row.sku === 'string' ? row.sku : '',
         name: typeof row.name === 'string' && row.name ? row.name : String(id),
@@ -439,6 +439,44 @@
     return field ? field.value.trim() : '';
   }
 
+  // ── Options ───────────────────────────────────────────────────────────────────────────
+
+  /**
+   * The options chosen in the theme's own product form, as JSON `{option id: value}` with a
+   * list for checkboxes; '' on a page without options.
+   */
+  function chosenOptions() {
+    var fields = document.querySelectorAll('[name^="option["]');
+    var chosen = {};
+    Array.prototype.forEach.call(fields, function (field) {
+      var id = /^option\[(\d+)\](\[\])?$/.exec(field.name);
+      if (!id || field.disabled || ((field.type === 'radio' || field.type === 'checkbox') && !field.checked)) {
+        return;
+      }
+      if (id[2]) {
+        (chosen[id[1]] = chosen[id[1]] || []).push(field.value);
+      } else {
+        chosen[id[1]] = field.value;
+      }
+    });
+    return fields.length ? JSON.stringify(chosen) : '';
+  }
+
+  /** The store's own name and price of these options, or `{error, href}` when one is missing. */
+  function askRow(productId, option, qty) {
+    return fetch(config.rowUrl, {
+      method: 'POST',
+      headers: {
+        'X-Requested-With': 'XMLHttpRequest',
+        'Content-Type': 'application/x-www-form-urlencoded'
+      },
+      body: new URLSearchParams({ product_id: productId, option: option, quantity: qty }).toString(),
+      credentials: 'same-origin'
+    }).then(function (response) {
+      return response.json();
+    });
+  }
+
   // ── Product page controls ─────────────────────────────────────────────────────────────
   function bindProductControls() {
     var block = document.querySelector('[data-tackquote-product]');
@@ -463,22 +501,51 @@
       return el ? el.textContent.trim().split('\n')[0] : '';
     }
 
+    function say(message) {
+      if (note) {
+        note.textContent = message;
+        note.hidden = !message;
+      }
+    }
+
+    /** Calls back with the row to add: this product, with the options chosen on the page. */
+    function currentRow(button, then) {
+      var item = { productId: productId, option: '', sku: sku, name: name, price: currentPrice(), qty: currentQty() };
+      var chosen = chosenOptions();
+      if (!chosen) {
+        then(item);
+        return;
+      }
+      button.disabled = true;
+      say('');
+      askRow(productId, chosen, item.qty)
+        .then(function (row) {
+          button.disabled = false;
+          if (row.error) {
+            say(row.error);
+            return;
+          }
+          if (row.option) {
+            item.option = row.option;
+            item.name = row.name;
+            item.price = row.price;
+          }
+          then(item);
+        })
+        .catch(function () {
+          button.disabled = false;
+          say('Could not reach the store. Please try again.');
+        });
+    }
+
     var add = block.querySelector('[data-tackquote-add]');
     if (add) {
       add.addEventListener('click', function () {
-        var ok = addItem({
-          productId: productId,
-          sku: sku,
-          name: name,
-          price: currentPrice(),
-          qty: currentQty()
-        });
-        if (note) {
-          note.textContent = ok
+        currentRow(add, function (item) {
+          say(addItem(item)
             ? (text.added || 'Added to your quote list.')
-            : 'Your quote list is full.';
-          note.hidden = false;
-        }
+            : (text.errorListFull || 'Your quote list is full.'));
+        });
       });
     }
 
@@ -487,20 +554,15 @@
       request.addEventListener('click', function () {
         // Fast path, same as Magento's "Request a Quote" on a product page: put this
         // product in the list if it is not already there, then jump straight to the form.
-        var list = readList();
-        var present = list.some(function (row) {
-          return sameRow(row, { productId: productId });
-        });
-        if (!present) {
-          addItem({
-            productId: productId,
-            sku: sku,
-            name: name,
-            price: currentPrice(),
-            qty: currentQty()
+        currentRow(request, function (item) {
+          var present = readList().some(function (row) {
+            return sameRow(row, item);
           });
-        }
-        openPanel(config.listEnabled ? 1 : 2);
+          if (!present) {
+            addItem(item);
+          }
+          openPanel(config.listEnabled ? 1 : 2);
+        });
       });
     }
   }
@@ -589,17 +651,30 @@
         button.textContent = '+';
         button.addEventListener('click', function (event) {
           event.preventDefault();
-          addItem({
-            productId: productId,
-            sku: '',
-            name: tileName(card, productId),
-            price: priceEl ? priceEl.textContent.trim().split('\n')[0] : '',
-            qty: 1
-          });
-          button.classList.add('is-added');
-          window.setTimeout(function () {
-            button.classList.remove('is-added');
-          }, 1200);
+          function addTile() {
+            button.disabled = false;
+            addItem({
+              productId: productId,
+              sku: '',
+              name: tileName(card, productId),
+              price: priceEl ? priceEl.textContent.trim().split('\n')[0] : '',
+              qty: 1
+            });
+            button.classList.add('is-added');
+            window.setTimeout(function () {
+              button.classList.remove('is-added');
+            }, 1200);
+          }
+          // A product whose options must be chosen first opens its page, as the store's own
+          // Add to Cart does. Without an answer it is added: the server says it at the end.
+          button.disabled = true;
+          askRow(productId, '', 1).then(function (row) {
+            if (row.error && row.href) {
+              window.location.href = row.href;
+              return;
+            }
+            addTile();
+          }, addTile);
         });
         group.appendChild(button);
       })(forms[i]);

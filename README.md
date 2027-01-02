@@ -7,7 +7,7 @@ An OpenCart 4.x extension with **two independent halves**:
 | Half | Direction | What it is |
 |------|-----------|------------|
 | **Quote button** | store → TackQuote | A "Request a Quote" button on product pages that posts to `POST /v1/integrations/opencart/quote-requests` on the TackQuote API, authenticated with a **TackQuote API key**. |
-| **Catalog / order feed** | TackQuote → store | JSON routes `index.php?route=extension/tack/api/{product.list,order.list,order.add}`, authenticated with a **feed token you generate in this store**. This is what `OpenCartService` in the TackQuote API calls to sync products, import orders and place quote-accepted orders. |
+| **Catalog / order feed** | TackQuote → store | JSON routes `index.php?route=extension/tack/api/{product.list,order.list,order.priced,order.add}`, authenticated with a **feed token you generate in this store**. This is what `OpenCartService` in the TackQuote API calls to sync products, import orders and place quote-accepted orders. |
 
 The two halves use **different secrets on purpose**. The API key lets this
 store talk to TackQuote; the feed token lets TackQuote talk to this store.
@@ -43,6 +43,31 @@ exactly these names.
 > `tack.ocmod.zip`, so this cannot drift silently. (The monorepo guarded the same
 > invariant from `scripts/package-integrations.sh`; that script is not part of this
 > repository — `scripts/package.sh` builds the artifacts here.)
+
+> **New in 1.8.0 (2027-01-02).**
+>
+> - **Orders at the agreed prices.** An accepted quote that TackQuote turns into an order here has
+>   the prices, options, discount, shipping and tax the buyer accepted, and is placed once.
+> - **The order email says how the quote is paid.** OpenCart's email told the buyer that the order
+>   waits for a payment to be confirmed. For an order from an accepted quote it now says that payment
+>   is as agreed on the quote. All other order emails stay as they are.
+> - **The quote buttons ask for what the shopper chose.** On a product with options, the chosen
+>   options are in the name of the quote line, at the price your cart would charge for them. Before,
+>   the quote had the product's own name and base price. If a required option is not chosen, the
+>   shopper is told which. The quote button on a category page opens the product first, as your
+>   store's own Add to Cart does. Of an uploaded file the quote has the name; the file itself is
+>   under System > Maintenance > Uploads.
+> - **Ticked boxes, texts and dates are placed on the order too.** What cannot be, such as an uploaded
+>   file, TackQuote tells you to add.
+> - **Is the order paid?** A new setting, *Order statuses that mean the order is paid*, tells TackQuote
+>   when to mark the quote of an order paid (see *The feed routes*). It is empty after the update.
+> - The quote form of the layout module takes 30 requests from one visitor in ten minutes. After
+>   that it asks to wait, and keeps what was filled in.
+> - The quote form of the layout module starts with the quantity the shopper set on the product page,
+>   and shows only the newest message.
+> - Long option names in the grid and in the quote list wrap instead of being cut, on a phone too. Small text in the grid can
+>   be read on gray pages. The quote list button no longer covers the grid's message or its buttons,
+>   and the message no longer touches the buttons.
 
 > **New in 1.7.1 (2027-01-02).** Messages, order limits and quantity boxes of the size and color
 > grid can now be read on gray page backgrounds. White, light and dark pages look as before.
@@ -230,6 +255,9 @@ exactly these names.
 └── system/library/
     ├── api_client.php                            store → TackQuote HTTP client
     ├── api_guard.php                             TackQuote → store auth/paging/JSON
+    ├── agreed_order.php                          orders at the prices of an accepted quote
+    ├── chosen_options.php                        keeps chosen boxes, texts and files for the order
+    ├── order_ledger.php                          which order was placed for which quote
     ├── option_grid.php                           the grid: options, prices, stock, cart
     └── quote_only.php                            who is quote-only, in one place
 ```
@@ -628,7 +656,8 @@ with `hash_equals()`.
 
 ```json
 { "orders": [ { "order_id": 51, "order_status": "Complete", "total": "99.5000",
-                "currency_code": "EUR", "date_added": "2026-02-02T10:00:00+00:00",
+                "currency_code": "EUR", "base_currency": "USD",
+                "currency_value": "0.92000000", "paid": true, "date_added": "2026-02-02T10:00:00+00:00",
                 "comment": "…",
                 "products": [ { "product_id": 42, "name": "Widget",
                                 "model": "MDL-42", "quantity": 2,
@@ -644,9 +673,84 @@ with `hash_equals()`.
   (`× currency_value`), because OpenCart stores them in the store's default
   currency and reporting the raw number next to `currency_code` would label a
   EUR order with a USD amount.
+- `base_currency` is the store's default currency, and `currency_value` the rate stored on the
+  order, exactly as in the column. Where that is 0, less, or empty, the amounts are still in
+  `base_currency`. If that is not the order's own currency, TackQuote lists the order as an error
+  of the sync instead of recording a wrong amount.
+- `paid` says whether the order's status is one you chose in the module's settings under *Order
+  statuses that mean the order is paid*. It is left out while you have chosen none, as installed;
+  TackQuote then goes by the name of the status, such as Complete or Paid. TackQuote reads orders every
+  2 hours, so also choose the statuses a paid order moves on to, such as Shipped.
 - `date_added` is ISO-8601 with an offset, not a bare MySQL `DATETIME`.
 
+### `GET index.php?route=extension/tack/api/order.capabilities`
+
+`{ "capabilities": ["priced_orders"] }`, or an empty list on a store that cannot hold the lock
+and the table below (PostgreSQL has no `GET_LOCK()`). TackQuote asks this before it places an order, and
+`product.list` answers the same list. An extension without it gets `order.add`, as before.
+
+### `POST index.php?route=extension/tack/api/order.priced`
+
+The order of an accepted quote, at the prices the buyer accepted. JSON body:
+
+```json
+{ "reference": "tqo_0123456789abcdef01234567",
+  "customer": { "email": "buyer@acme.com", "firstName": "Bea", "lastName": "Buyer" },
+  "currency": "EUR", "note": "TackQuote Q-000123",
+  "lines": [ { "productId": 7, "option": "5:50,6:60", "quantity": 10, "unitPrice": "17.9910", "lineTotal": "179.91" } ],
+  "discount": "5.00", "charges": "0.00", "shipping": "12.00", "tax": "8.00", "total": "194.91" }
+```
+
+Amounts are text in the order's currency, and prices are without tax. `option` names the chosen
+options as the size and color grid does (`<product option id>:<product option value id>`), and can be left out.
+
+- **The agreed prices are TackQuote's.** The route takes the same feed token as the others, which
+  no shopper's browser ever holds. The products, the options, the currency and the sum are checked
+  against this store.
+- **Never at another total.** The unit price times the quantity must be the line total, and the
+  lines, discount, charges, shipping and tax must add up to the total, in the currency's own
+  decimals. If not, nothing is written and the answer names the line:
+  `{ "error": "…", "code": "line_total_mismatch", "line": 0 }`.
+- **Sent twice, placed once.** The `reference` and its order are kept in the extension's own table
+  `tackquote_order`, which survives an edit of the order. A second request answers `200`,
+  `"replayed": true` and the order already placed, with `"cancelled": true` when the store has
+  cancelled it since. An order deleted in the store is refused (`order_deleted`), not placed again.
+  The table is made on install and on first use, and stays when the extension is uninstalled.
+- **The order is finished whatever its email does.** OpenCart sends the order email before it gives
+  the order its status. If the mail server refuses or is away, the order is still placed, the reason
+  is in the store's error log, and the answer has `"warnings": ["confirmation_email_not_sent"]`: that
+  email is not sent again, so write to the buyer yourself. An error of anything else that acts on
+  new orders, such as another extension or the store's own alert email, does not stop the order
+  either: the answer has `"store_handler_failed"` in `warnings`, and the log names its route.
+- An order that stopped halfway answers `500` with the code `order_not_finished`, without paths or
+  other details. The next request finishes the same order, under the same number.
+- **If the server dies in the middle of finishing an order**, the next request finishes it, and
+  OpenCart can take its products from stock twice. When the log of your store or server shows that
+  it stopped at such a moment, check the stock of the products on that order.
+- **An edit changes the money.** Saving an edit in Sales > Orders makes OpenCart calculate the
+  order again at the store's own prices, without the quote's discount, shipping or tax.
+- `billingAddress` and `shippingAddress` (`firstName, lastName, company, street, street2, city,
+  region, postcode, country, phone`, country as its ISO code) are written to the order when the
+  quote has them. What the quote does not have stays blank.
+- The quote's discount and other charges are order total rows of OpenCart's `handling` type,
+  because that one never writes to the customer's account. Shipping and tax have their own rows.
+- The quote buttons also let a shopper tick boxes, type a text, pick a date or upload a file. Such a
+  choice is kept in the extension's table `tackquote_choice`, and the quote line points to it. The
+  order gets the ticked boxes, texts and dates; an uploaded file it does not get.
+- A product with an option that could not be placed, or with a required one the quote does not name,
+  is still placed, and its line is in `options_missing`; TackQuote tells the seller to choose it.
+  `options_missing_names` has the names of those options for each line, optional ones too.
+- The table `tackquote_choice` is made on install and on first use. It stays when the extension is
+  uninstalled, because open quotes point to it.
+- **Privacy.** `tackquote_choice` can hold text that shoppers typed and the names of their files, but
+  not who they are. The store cannot know which quotes are still open, so a row is deleted 24 months
+  after it was last part of a quote request, when a new one is kept. An order placed after that names
+  the options as missing. To remove a text sooner, delete its row in the database.
+- Status, email and customer account are as for `order.add` below.
+
 ### `POST index.php?route=extension/tack/api/order.add`
+
+The request an older TackQuote sends, and the one for an order without agreed totals.
 
 Body is `application/x-www-form-urlencoded`:
 `firstname, lastname, email, comment, currency_code, products[i][product_id], products[i][quantity]`.
@@ -660,9 +764,13 @@ Body is `application/x-www-form-urlencoded`:
 - Unknown or disabled product ids **reject the whole order** rather than placing
   a short one.
 - An unknown/disabled `currency_code` is refused rather than defaulted.
+- If the order email fails, the order is placed all the same and `warnings` says so, as above.
 - The order lands on the store's configured default order status
-  (`config_order_status_id`) with `notify = false`, so the merchant sees a real
-  order and the buyer gets no OpenCart email — TackQuote owns that conversation.
+  (`config_order_status_id`), so the merchant sees a real order. OpenCart emails
+  the buyer its own order confirmation at that moment, as for any new order:
+  `notify = false` keeps out only the later status emails. The email's first sentence and payment
+  method say that payment is as agreed on the quote. On a store whose language this extension does
+  not ship, OpenCart's own sentence stays and the payment method is "TackQuote".
 - The order is attached to an existing customer account when the email matches
   exactly; **no account is created** (guest order, `customer_id = 0`, otherwise).
 - **No tax is calculated.** There is no shipping/payment address to resolve a
@@ -677,8 +785,8 @@ Body is `application/x-www-form-urlencoded`:
   following the link only lands somewhere useful if their session already has
   the items. Seeding a stranger's session from a server-to-server call is not
   something OpenCart supports.
-- **Order options/variants.** `order.add` places simple product lines only —
-  product options, subscriptions and vouchers are not carried.
+- **Subscriptions and vouchers** are not carried by either order route, and `order.add`
+  carries no product options.
 - **Multi-store.** The feed is scoped to the store OpenCart resolves for the
   request host. A second storefront needs its own TackQuote connection.
 - **No OpenCart Marketplace listing** and no OC3 package.

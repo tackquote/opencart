@@ -38,6 +38,9 @@ class Tackquotes extends Controller
 
     private const THROTTLE_MAX_SUBMISSIONS = 5;
 
+    /** The single product form: a buyer may ask for one product after another. */
+    private const THROTTLE_MAX_SINGLE = 30;
+
     /**
      * Renders the "Request a Quote" button + modal for the product currently
      * being viewed. Returns '' (renders nothing) outside of a product page,
@@ -120,7 +123,19 @@ class Tackquotes extends Controller
             $product = $this->model_catalog_product->getProduct($productId);
 
             if ($product) {
-                $lineItems[] = $this->productLine($product, $productId, $quantity);
+                $chosen = html_entity_decode((string) ($this->request->post['option'] ?? ''), ENT_QUOTES, 'UTF-8');
+                $grid = $this->optionGrid();
+                $row = $grid->choose($product, $chosen);
+                $error = $this->optionError($product, $row);
+                if ($error !== '') {
+                    $json['error'] = $error;
+                } elseif (!$this->withinRateLimit('tackquote_single_submissions', self::THROTTLE_MAX_SINGLE)) {
+                    $json['error'] = $this->language->get('error_throttled_form');
+                } else {
+                    $lineItems = $row['id'] === ''
+                        ? [$this->productLine($product, $productId, $quantity, $row)]
+                        : (array) $grid->quoteLines($product, [$row['id'] => $quantity]);
+                }
             }
         }
 
@@ -140,11 +155,63 @@ class Tackquotes extends Controller
     }
 
     /**
+     * One row for the quote list, asked when a shopper presses "Add to Quote" on a product page
+     * or a category tile. Route: extension/tack/module/tackquotes.row
+     *
+     * Answers with the chosen options' own name and price, or with what still has to be chosen
+     * and the product's address. What is sent in the end is read from the catalog again.
+     */
+    public function row(): void
+    {
+        Words::load($this->load, 'extension/tack/module/tackquotes');
+        $this->load->model('catalog/product');
+
+        $productId = (int) ($this->request->post['product_id'] ?? 0);
+        $quantity = max(1, min(self::MAX_QUANTITY, (int) ($this->request->post['quantity'] ?? 1)));
+        $product = $productId > 0 ? $this->model_catalog_product->getProduct($productId) : [];
+        $json = ['error' => $this->language->get('error_product')];
+
+        if ($product) {
+            $grid = $this->optionGrid();
+            $row = $grid->choose($product, html_entity_decode((string) ($this->request->post['option'] ?? ''), ENT_QUOTES, 'UTF-8'));
+            $error = $this->optionError($product, $row);
+            $name = html_entity_decode((string) $product['name'], ENT_QUOTES, 'UTF-8');
+            $json = $error !== ''
+                ? [
+                    'error' => $error,
+                    'href' => html_entity_decode($this->url->link('product/product', 'language=' . $this->config->get('config_language') . '&product_id=' . $productId), ENT_QUOTES, 'UTF-8'),
+                ]
+                : [
+                    'option' => $row['id'],
+                    'name' => $row['name'] === '' ? $name : $name . ' (' . $row['name'] . ')',
+                    'price' => $row['id'] === '' ? '' : $grid->priceShown($product, $row, $quantity),
+                ];
+        }
+
+        $this->response->addHeader('Content-Type: application/json');
+        $this->response->setOutput(json_encode($json));
+    }
+
+    /** @param array<string, mixed>|null $row OptionGrid::choose() */
+    private function optionError(array $product, ?array $row): string
+    {
+        if ($row === null) {
+            return $this->language->get('error_option_gone');
+        }
+
+        return $row['missing'] === '' ? '' : sprintf(
+            $this->language->get('error_choose'),
+            html_entity_decode((string) $product['name'], ENT_QUOTES, 'UTF-8'),
+            $row['missing']
+        );
+    }
+
+    /**
      * AJAX action for the multi-product quote list. Route:
      * extension/tack/module/tackquotes.quoteList
      *
      * Accepts `items[N][product_id]` + `items[N][quantity]`, and `option_items` for lines
-     * from the size and color grid, and NOTHING ELSE about the products. Every price, name
+     * with options, from the grid or the product page, and NOTHING ELSE about the products. Every price, name
      * and SKU is re-read from the catalog here.
      *
      * `option_items` is one JSON text, `[{product_id, option, quantity}]`: as separate fields
@@ -215,10 +282,19 @@ class Tackquotes extends Controller
                     continue;
                 }
 
-                $lineItems[] = $this->productLine($product, $productId, max(1, min(self::MAX_QUANTITY, $quantity)));
+                // From a category page, or a list kept since before the product had options.
+                $row = $this->optionGrid()->choose($product, '');
+                $error = $this->optionError($product, $row);
+
+                if ($error !== '') {
+                    $json['error'] = $error;
+                    break;
+                }
+
+                $lineItems[] = $this->productLine($product, $productId, max(1, min(self::MAX_QUANTITY, $quantity)), $row);
             }
 
-            foreach ($optionItems as $productId => $lines) {
+            foreach ($json ? [] : $optionItems as $productId => $lines) {
                 $grid = $this->optionGrid();
                 $product = $grid->product($productId);
                 $priced = $product === null ? null : $grid->quoteLines($product, $lines);
@@ -330,7 +406,7 @@ class Tackquotes extends Controller
         }
 
         $client = $this->apiClient($apiUrl, $apiKey);
-        $result = $client->createQuoteRequest($payload);
+        $result = $this->optionGrid()->sendQuote($client, $payload);
 
         if (is_string($result)) {
             // The call failed. Lane n10 G4: TackQuote's own message only for 400/422,
@@ -400,13 +476,14 @@ class Tackquotes extends Controller
     /**
      * One product on a quote request, priced in the currency the request names. In another
      * currency it goes without `externalProductId` (QuoteCurrency::isStorePrice()); TackQuote
-     * still knows the product by its model.
+     * still knows the product by its model, and by storeIds() for the order of the quote.
      *
      * @param array<string, mixed> $product
+     * @param array<string, mixed> $row     OptionGrid::choose()
      *
      * @return array<string, mixed>
      */
-    private function productLine(array $product, int $productId, int $quantity): array
+    private function productLine(array $product, int $productId, int $quantity, array $row): array
     {
         $currency = new QuoteCurrency($this->registry);
         $line = [
@@ -416,7 +493,10 @@ class Tackquotes extends Controller
             'unitPrice' => $currency->price((float) ($product['price'] ?? 0)),
         ];
 
-        return $currency->isStorePrice() ? $line + ['externalProductId' => (string) $productId] : $line;
+        // With options, the line says that none was chosen: its order would ask otherwise.
+        $synced = $currency->isStorePrice() ? ['externalProductId' => (string) $productId] : [];
+
+        return $line + $synced + ($synced && $row['choice'] === null ? [] : $this->optionGrid()->storeIds($productId, $row));
     }
 
     /**
@@ -428,10 +508,10 @@ class Tackquotes extends Controller
      * This is abuse dampening, not access control — the API key and TackQuote's own limits
      * are the real boundary.
      */
-    private function withinRateLimit(): bool
+    private function withinRateLimit(string $key = 'tackquote_submissions', int $most = self::THROTTLE_MAX_SUBMISSIONS): bool
     {
         $now = time();
-        $window = $this->session->data['tackquote_submissions'] ?? [];
+        $window = $this->session->data[$key] ?? [];
 
         if (!is_array($window)) {
             $window = [];
@@ -441,13 +521,13 @@ class Tackquotes extends Controller
             return is_int($stamp) && ($now - $stamp) < self::THROTTLE_WINDOW_SECONDS;
         }));
 
-        if (count($window) >= self::THROTTLE_MAX_SUBMISSIONS) {
-            $this->session->data['tackquote_submissions'] = $window;
+        if (count($window) >= $most) {
+            $this->session->data[$key] = $window;
             return false;
         }
 
         $window[] = $now;
-        $this->session->data['tackquote_submissions'] = $window;
+        $this->session->data[$key] = $window;
 
         return true;
     }

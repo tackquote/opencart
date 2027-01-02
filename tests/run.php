@@ -46,6 +46,11 @@ require $root . '/system/library/registration_form.php';
 require $root . '/admin/controller/module/tackquotes.php';
 require $root . '/catalog/controller/module/tackquotes.php';
 require $root . '/catalog/controller/api/product.php';
+require $root . '/system/library/agreed_order.php';
+require $root . '/system/library/order_ledger.php';
+require $root . '/system/library/chosen_options.php';
+require $root . '/system/library/guarded_action.php';
+require $root . '/catalog/controller/api/order.php';
 require $root . '/system/library/quote_only.php';
 require $root . '/system/library/quote_currency.php';
 require $root . '/system/library/words.php';
@@ -684,7 +689,7 @@ function makeFeed(int $productCount, array $get = [], string $token = 'feed-toke
 /** How many product SELECTs (not the COUNT) the controller issued. */
 function dataQueries(Db $db): array
 {
-    return array_values(array_filter($db->queries, fn ($q) => stripos($q, 'SELECT COUNT(*)') !== 0));
+    return array_values(array_filter($db->queries, fn ($q) => strpos($q, ' FROM ') !== false && stripos($q, 'SELECT COUNT(*)') !== 0));
 }
 
 check('the feed still fails closed with no token configured', function () {
@@ -759,6 +764,7 @@ check('an empty catalog returns cleanly rather than looping', function () {
     assertSame([], $json['products'], 'no products');
     assertSame(0, $json['total'], 'total 0');
     assertSame(false, $json['truncated'], 'an empty catalog is not truncated');
+    assertSame(['priced_orders'], $json['capabilities'], 'a sync learns what the extension can do');
     assertSame(1, count(dataQueries($db)), 'one read, which comes back empty');
 });
 
@@ -839,6 +845,73 @@ check('limit is still capped at MAX_LIMIT', function () {
     assertSame(250, $json['limit'], 'the response should echo the capped limit');
 });
 
+// --------------------------------------------------------------- order feed
+
+/** The order feed's text with these statuses chosen as "paid"; the store has 1, 3 and 5. */
+function orderFeed($paidStatuses): string
+{
+    $registry = new Registry();
+    $request = new Request();
+    $request->server['HTTP_AUTHORIZATION'] = 'Bearer feed-token';
+    $response = new Response();
+    $registry->set('request', $request);
+    $registry->set('response', $response);
+    $registry->set('db', new class {
+        public function query(string $sql)
+        {
+            if (stripos($sql, 'SELECT COUNT(*)') === 0) {
+                return (object) ['row' => ['total' => 3], 'rows' => []];
+            }
+            if (preg_match('/^SELECT DISTINCT `order_status_id` .* IN \(([\d,]+)\)$/', $sql, $m) === 1) {
+                return (object) ['rows' => array_map(fn ($id) => ['order_status_id' => (string) $id], array_values(array_intersect([1, 3, 5], explode(',', $m[1]))))];
+            }
+            if (strpos($sql, 'order_product`') !== false) {
+                return (object) ['rows' => [['order_id' => '7', 'product_id' => '1', 'name' => 'Tee', 'model' => 'A', 'quantity' => '2', 'price' => '50.0000']]];
+            }
+            assertTrue(strpos($sql, '`o`.`order_status_id`,') !== false, 'the status id is read');
+            $row = fn ($id, $status, $name, $rate) => ['order_id' => (string) $id, 'total' => '100.0000', 'currency_code' => 'EUR',
+                'currency_value' => $rate, 'order_status_id' => (string) $status, 'date_added' => '2027-01-02 10:00:00', 'comment' => '', 'order_status' => $name];
+
+            return (object) ['rows' => [$row(7, 5, 'Complete', '0.92000000'), $row(8, 3, 'Shipped', '0.00000000'), $row(9, 1, 'Pending', null)]];
+        }
+    });
+    $registry->set('config', new Config([
+        'module_tackquotes_connector_token' => 'feed-token', 'config_store_id' => 0, 'config_language_id' => 1,
+        'config_currency' => 'USD', 'module_tackquotes_paid_statuses' => $paidStatuses,
+    ]));
+    (new \Opencart\Catalog\Controller\Extension\Tack\Api\Order($registry))->list();
+
+    return $response->output;
+}
+
+check('an order says whether it is paid only once the seller chose statuses', function () {
+    foreach ([null, '', [], [99]] as $none) {
+        assertTrue(strpos(orderFeed($none), '"order_id":7') !== false && strpos(orderFeed($none), '"paid"') === false, 'nothing chosen, no field');
+    }
+    $text = orderFeed(['5', 99]);
+    assertSame([1, 2], [substr_count($text, '"paid":true'), substr_count($text, '"paid":false')], 'true and false, nothing else');
+    assertSame([7 => true, 8 => false, 9 => false], array_column(json_decode($text, true)['orders'], 'paid', 'order_id'), 'by status id');
+});
+
+check('an order says which rate it was stored with, never the 1.0 used instead', function () {
+    $orders = json_decode(orderFeed([]), true)['orders'];
+    assertSame(['0.92000000', '0.00000000', null], array_column($orders, 'currency_value'), 'as in the column');
+    assertSame(['USD', 'USD', 'USD'], array_column($orders, 'base_currency'), 'the currency the store keeps amounts in');
+    assertSame(['92.0000', '100.0000'], [$orders[0]['total'], $orders[1]['total']], 'totals are still converted');
+    assertTrue((float) $orders[0]['products'][0]['price'] === 46.0, 'and line prices');
+});
+
+check('the paid statuses are saved as ids, and none as an empty list', function () {
+    foreach ([[['5', '5', 'x', '3'], [5, 3]], [null, []]] as [$posted, $kept]) {
+        $post = ['module_tackquotes_api_url' => 'https://api.tackquote.com/v1'] + ($posted === null ? [] : ['module_tackquotes_paid_statuses' => $posted]);
+        [$controller, , $setting] = makeController(['modify:' . ROUTE], $post, ['module_tackquotes_api_key' => 'sk_live_already_saved']);
+        $controller->save();
+        assertSame($kept, $setting->writes[0]['values']['module_tackquotes_paid_statuses'], 'stored');
+    }
+    $twig = (string) file_get_contents(dirname(__DIR__) . '/admin/view/template/module/tackquotes.twig');
+    assertTrue(strpos($twig, 'name="module_tackquotes_paid_statuses[]"') !== false && strpos($twig, '{{ entry_paid_statuses_help }}') !== false, 'the page shows the boxes and what they do');
+});
+
 // ------------------------------------------------------- template-level guards
 
 echo "\nTackQuote for OpenCart — admin template\n";
@@ -912,6 +985,11 @@ class ProductModel
             'price' => '12.5000',
         ];
     }
+
+    public function getOptions(int $productId): array
+    {
+        return [];
+    }
 }
 
 /** Records the outbound request instead of performing it. */
@@ -925,6 +1003,14 @@ class RecordingApiClient extends \Opencart\System\Library\Extension\Tack\ApiClie
 
     /** Lane n10: when set, createQuoteRequest() fails with this [status, code, message]. */
     public static ?array $fail = null;
+
+    /** What the ping lists (null = no answer). Never a request from a test. */
+    public static ?array $capabilities = null;
+
+    public function capabilities(): ?array
+    {
+        return self::$capabilities;
+    }
 
     public function createQuoteRequest(array $payload)
     {
@@ -1078,6 +1164,25 @@ foreach (['quote', 'quoteList'] as $action) {
     });
 }
 
+check('a line in a second currency names its product by storeProductId, once TackQuote takes it', function () {
+    foreach ([[null, null], [['lifecycle'], null], [['store_line_ids'], '7']] as [$capabilities, $expected]) {
+        RecordingApiClient::$capabilities = $capabilities;
+        sentMoney('quoteList', 'USD');
+        assertSame($expected, sentPayload()['lineItems'][0]['storeProductId'] ?? null, json_encode($capabilities));
+    }
+    RecordingApiClient::$capabilities = null;
+});
+
+check('a TackQuote that no longer takes the store ids gets the request once more without them', function () {
+    RecordingApiClient::$capabilities = ['store_line_ids'];
+    RecordingApiClient::$fail = [400, '', 'property storeProductId should not exist'];
+    [$controller] = makeStorefront(['email' => 'anon@acme-example.com', 'items' => [['product_id' => '7', 'quantity' => '2']]]);
+    $controller->session->data['currency'] = 'USD';
+    $controller->quoteList();
+    RecordingApiClient::$capabilities = RecordingApiClient::$fail = null;
+    assertSame(['7', null], array_map(static fn (array $call) => $call['lineItems'][0]['storeProductId'] ?? null, RecordingApiClient::$calls), 'both requests');
+});
+
 check('quoteList() OMITS an identity field the shopper left blank', function () {
     [$controller] = makeStorefront([
         'email' => 'anon@acme-example.com',
@@ -1126,6 +1231,26 @@ check('quoteList() sends what the shopper typed, without silently reshaping it',
     assertSame('Grace', $payload['firstName'] ?? null, 'surrounding whitespace is trimmed');
     assertSame($long, $payload['lastName'] ?? null,
         'the value must go out intact; the API decides whether to accept it');
+});
+
+check('a long name in the quote list wraps, and is not cut', function () use ($root) {
+    $css = (string) file_get_contents($root . '/catalog/view/stylesheet/tack/quote.css');
+    assertSame(1, preg_match('/\.tackquote-item__name \{([^}]*)\}/', $css, $m), 'the rule');
+    assertTrue(strpos($m[1], 'overflow-wrap: anywhere') !== false && preg_match('/nowrap|ellipsis|hidden/', $m[1]) === 0, $m[1]);
+});
+
+check('one visitor cannot send quote requests without end, from either form', function () {
+    foreach (['quote' => [30, 'error_throttled_form'], 'quoteList' => [5, 'error_throttled']] as $action => [$most, $words]) {
+        [$controller, $response] = makeStorefront(['email' => 'a@acme-example.com', 'product_id' => '7', 'quantity' => '1', 'items' => [['product_id' => '7', 'quantity' => '1']]]);
+        for ($i = 0; $i < 32; ++$i) {
+            $controller->$action();
+        }
+        assertSame($most, count(RecordingApiClient::$calls), $action . ': so many in ten minutes');
+        assertSame($controller->language->get($words), json_decode($response->output, true)['error'] ?? null, $action . ': and it says so');
+        $other = $action === 'quote' ? 'quoteList' : 'quote';
+        $controller->$other();
+        assertSame($most + 1, count(RecordingApiClient::$calls), $other . ': counted on its own');
+    }
 });
 
 check('the single-product modal still submits with no identity fields at all', function () {
@@ -2132,6 +2257,7 @@ require __DIR__ . '/general-forms-test.php';
 require __DIR__ . '/connect-test.php';
 require __DIR__ . '/registration-form-test.php';
 require __DIR__ . '/option-grid-test.php';
+require __DIR__ . '/priced-order-test.php';
 
 // ------------------------------------------------------------------------ result
 

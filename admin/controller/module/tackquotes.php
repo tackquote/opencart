@@ -33,6 +33,8 @@ use Opencart\System\Library\Extension\Tack\ApiClient;
 use Opencart\System\Library\Extension\Tack\Connect;
 use Opencart\System\Library\Extension\Tack\GeneralForms;
 use Opencart\System\Library\Extension\Tack\OptionGrid;
+use Opencart\System\Library\Extension\Tack\ChosenOptions;
+use Opencart\System\Library\Extension\Tack\OrderLedger;
 use Opencart\System\Library\Extension\Tack\QuoteOnly;
 use Opencart\System\Library\Extension\Tack\RegistrationForm;
 use Opencart\System\Library\Extension\Tack\Words;
@@ -495,6 +497,14 @@ class Tackquotes extends Controller
     {
         $this->seedPlacementDefaults();
 
+        try {
+            (new OrderLedger($this->registry->get('db')))->ensure();
+            (new ChosenOptions($this->registry->get('db')))->ensure();
+        } catch (\Throwable $e) {
+            // Without the table the store does not offer agreed prices (order.capabilities),
+            // and everything else works. Never a failed install.
+        }
+
         $this->load->model('setting/event');
 
         foreach (self::events() as $event) {
@@ -776,6 +786,12 @@ class Tackquotes extends Controller
 
         $data['customer_groups'] = $this->model_customer_customer_group->getCustomerGroups();
 
+        $this->load->model('localisation/order_status');
+        $data['order_statuses'] = $this->model_localisation_order_status->getOrderStatuses();
+        $data['module_tackquotes_paid_statuses'] = QuoteOnly::normaliseGroups(
+            $this->config->get('module_tackquotes_paid_statuses')
+        );
+
         $data['quote_only_scopes'] = [
             ['value' => QuoteOnly::SCOPE_ALL, 'text' => $this->language->get('text_scope_all')],
             ['value' => QuoteOnly::SCOPE_GUESTS, 'text' => $this->language->get('text_scope_guests')],
@@ -847,6 +863,10 @@ class Tackquotes extends Controller
             'module_tackquotes_option_grid' => (int) ($this->request->post['module_tackquotes_option_grid'] ?? 0),
             'module_tackquotes_grid_visitor_prices' => (int) ($this->request->post['module_tackquotes_grid_visitor_prices'] ?? 1),
             'module_tackquotes_connector_token' => $connectorToken,
+            // Order status ids. No box ticked posts nothing, which is the empty list.
+            'module_tackquotes_paid_statuses' => QuoteOnly::normaliseGroups(
+                $this->request->post['module_tackquotes_paid_statuses'] ?? []
+            ),
             // Quote-only mode. The scope and group list are normalised on the way IN as well
             // as on the way out, so a hand-crafted POST cannot store a scope the storefront
             // does not understand, and the group list is stored as a clean array of ints

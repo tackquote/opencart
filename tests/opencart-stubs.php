@@ -36,6 +36,27 @@ class Registry
     }
 }
 
+/** Core's Action as far as an event needs it: which controller and method it runs. */
+class Action
+{
+    /** @var array<string, callable> what a route does when an event runs it; else nothing */
+    public static array $does = [];
+
+    public function __construct(public string $route)
+    {
+    }
+
+    public function getId(): string
+    {
+        return $this->route;
+    }
+
+    public function execute(Registry $registry, array &$args = [])
+    {
+        return isset(self::$does[$this->route]) ? (self::$does[$this->route])(...$args) : null;
+    }
+}
+
 class Controller
 {
     protected Registry $registry;
@@ -245,6 +266,12 @@ class EventModel
     /** @var array<int, array<string, mixed>> */
     public array $added = [];
 
+    /** admin/model/localisation/order_status.php */
+    public function getOrderStatuses(): array
+    {
+        return [['order_status_id' => 5, 'name' => 'Complete']];
+    }
+
     /** @var array<int, string> */
     public array $deleted = [];
 
@@ -292,6 +319,10 @@ class Db
     public function query(string $sql)
     {
         $this->queries[] = $sql;
+
+        if (strpos($sql, 'GET_LOCK') !== false) {
+            return (object) ['row' => ['got' => 1], 'rows' => []];
+        }
 
         if (stripos($sql, 'SELECT COUNT(*)') === 0) {
             return (object) ['row' => ['total' => count($this->rows)], 'rows' => []];

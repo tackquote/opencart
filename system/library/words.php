@@ -23,6 +23,23 @@ final class Words
     }
 
     /**
+     * One of our words in the store's own language, or '' when this extension does not ship
+     * it: for a sentence put among the store's own, where English would stand out.
+     *
+     * @param \Opencart\System\Engine\Registry $registry
+     */
+    public static function own($registry, string $route, string $key): string
+    {
+        $code = (string) $registry->get('config')->get('config_language');
+        $code === '' || strncasecmp($code, 'en', 2) === 0
+            ? self::load($registry->get('load'), $route)
+            : $registry->get('load')->language($route);
+        $text = (string) $registry->get('language')->get($key);
+
+        return $text === $key ? '' : $text;
+    }
+
+    /**
      * For a piece put into someone else's page: `$draw` runs with our words, then the page
      * has its own back. Both use names like `text_telephone`, and the page's template is
      * drawn after ours.

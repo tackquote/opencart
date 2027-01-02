@@ -29,6 +29,9 @@ class OptionGrid
 
     /** Listed instead of CAPABILITY when only the API key is in the way: it lacks `storefront:read`. */
     public const CAPABILITY_NEEDS_KEY = 'option_grid_needs_key';
+
+    /** A quote line may name its product and options (`storeIds()`). */
+    public const CAPABILITY_STORE_IDS = 'store_line_ids';
     public const PATH = '/storefront-pricing/option-grid';
 
     /** The route's own bounds. */
@@ -110,20 +113,83 @@ class OptionGrid
             && !in_array(self::CAPABILITY, $capabilities ?? [], true);
     }
 
-    /** @return array{supported: bool, needs_key: bool} */
+    /**
+     * The product and chosen options as this store's own ids, for the order of the quote.
+     * Only when TackQuote lists the capability: an older one refuses a field it does not
+     * know, and the quote request with it.
+     *
+     * Select and radio choices are named themselves; any other choice, and none, is kept here
+     * and named by its row (ChosenOptions).
+     *
+     * @param array<string, mixed> $combination choose()
+     *
+     * @return array<string, string>
+     */
+    public function storeIds(int $productId, array $combination): array
+    {
+        if (!$this->support()['store_ids']) {
+            return [];
+        }
+        $option = '';
+        if (self::isId($combination['id'])) {
+            $option = $combination['id'];
+        } elseif ($combination['choice'] !== null) {
+            $option = (new ChosenOptions($this->registry->get('db')))->keep($productId, $combination['choice']);
+        }
+
+        return ['storeProductId' => (string) $productId] + ($option !== '' ? ['storeOption' => $option] : []);
+    }
+
+    /**
+     * Send a quote request. A TackQuote that no longer takes the store ids (an older release put
+     * back within the hour support() is kept) answers 400 for the whole request and names them:
+     * nothing was created, so it is sent once more without them, and they stay out until the next
+     * ping. A 400 about anything else is the shopper's to fix, and changes nothing here.
+     *
+     * @param array<string, mixed> $payload
+     *
+     * @return array|string as ApiClient::createQuoteRequest()
+     */
+    public function sendQuote(ApiClient $client, array $payload)
+    {
+        $result = $client->createQuoteRequest($payload);
+        $known = array_map(
+            static fn (array $line): array => array_diff_key($line, ['storeProductId' => 1, 'storeOption' => 1]),
+            $payload['lineItems']
+        );
+        if (!is_string($result) || ($client->lastFailure['status'] ?? 0) !== 400 || $known === $payload['lineItems']
+            || preg_match('/\bstore(?:ProductId|Option)\b/', $result) !== 1) {
+            return $result;
+        }
+        $cache = $this->registry->get('cache');
+        $key = 'tackquotes.gridsupport.' . $this->account();
+        $kept = is_object($cache) ? $cache->get($key) : null;
+        if (is_array($kept)) {
+            $cache->set($key, ['store_ids' => false] + $kept, self::TTL_OLD);
+        }
+
+        return $client->createQuoteRequest(array_replace($payload, ['lineItems' => $known]));
+    }
+
+    /** @return array{supported: bool, needs_key: bool, store_ids: bool} */
     private function support(): array
     {
         $cache = $this->registry->get('cache');
         $key = 'tackquotes.gridsupport.' . $this->account();
         $kept = is_object($cache) ? $cache->get($key) : null;
-        if (is_array($kept) && isset($kept['supported']) && (int) ($kept['until'] ?? 0) > time()) {
-            return ['supported' => (bool) $kept['supported'], 'needs_key' => (bool) ($kept['needs_key'] ?? false)];
+        // `store_ids` is not in what 1.7.1 kept: ask again, not an hour after the update.
+        if (is_array($kept) && isset($kept['supported'], $kept['store_ids']) && (int) ($kept['until'] ?? 0) > time()) {
+            return ['supported' => (bool) $kept['supported'], 'needs_key' => (bool) ($kept['needs_key'] ?? false),
+                'store_ids' => (bool) $kept['store_ids']];
         }
         $capabilities = $this->client->capabilities();
         $supported = is_array($capabilities)
             ? in_array(self::CAPABILITY, $capabilities, true)
             : (bool) ($kept['supported'] ?? false);
-        $support = ['supported' => $supported, 'needs_key' => self::lacksPermission($capabilities)];
+        $support = ['supported' => $supported, 'needs_key' => self::lacksPermission($capabilities),
+            'store_ids' => is_array($capabilities)
+                ? in_array(self::CAPABILITY_STORE_IDS, $capabilities, true)
+                : (bool) ($kept['store_ids'] ?? false)];
         if (is_object($cache)) {
             $cache->set($key, $support + [
                 'until' => time() + (is_array($capabilities) && $supported ? self::TTL_SUPPORTED : self::TTL_UNSUPPORTED),
@@ -352,34 +418,166 @@ class OptionGrid
      * in the currency the shopper is using.
      *
      * No `externalProductId`: TackQuote would take the line for the product itself and
-     * write this line's name and price over the synced one.
+     * write this line's name and price over the synced one. storeIds() names it instead.
      *
-     * @param array<string, int> $lines combination id => units
+     * @param array<string, int> $lines combination id (or what choose() takes) => units
      *
      * @return array<int, array<string, mixed>>|null null when a line is not one of this
      *                                               product's combinations
      */
     public function quoteLines(array $product, array $lines): ?array
     {
-        $options = $this->optionsOf($product);
-        if ($options === null) {
-            return null;
-        }
         $counted = array_sum($lines);
         $currency = new QuoteCurrency($this->registry);
         $out = [];
         foreach ($lines as $id => $quantity) {
-            if (!isset($options['combinations'][$id])) {
+            $combination = $this->choose($product, (string) $id);
+            if ($combination === null || $combination['missing'] !== '') {
                 return null;
             }
-            $combination = $options['combinations'][$id];
             $price = $this->priceOf($product, $combination, $counted);
             $out[] = [
                 'sku' => self::plain($product['model'] ?? '', 128),
                 'name' => self::plain(($product['name'] ?? '') . ' (' . $combination['name'] . ')', 500),
                 'quantity' => $quantity,
                 'unitPrice' => $currency->price($price),
-            ];
+            ] + $this->storeIds((int) $product['product_id'], $combination);
+        }
+
+        return $out;
+    }
+
+    /**
+     * The options a shopper chose on the product page, checked as checkout/cart.add checks
+     * them. Every kind of option can be quoted, and one the seller does not require can be
+     * left out. Of a file only its name is told; the store keeps the file under Uploads.
+     *
+     * @param string $chosen a combination id, or JSON `{option id: value id, [value ids] or text}`
+     *
+     * @return array{id: string, name: string, extra: float, missing: string, choice: array<string, array>|null}|null
+     *         the chosen options in one way of writing them ('' for none), or in `missing` the
+     *         names of the required ones without an answer; `choice` is what ChosenOptions
+     *         keeps, null for a product without options; null when one is not this product's
+     *         (any more)
+     */
+    public function choose(array $product, string $chosen): ?array
+    {
+        $posted = self::decodeChosen($chosen);
+        if ($posted === null) {
+            return null;
+        }
+        // A 4.x variant is a product that fixes some options of its master.
+        $fixed = (array) ($product['override']['variant'] ?? []);
+        $known = [];
+        $words = [];
+        $missing = [];
+        $extra = 0.0;
+        $simple = true;
+        $choice = null;
+        foreach ($this->model('catalog/product')->getOptions((int) ($product['master_id'] ?? 0) ?: (int) $product['product_id']) as $option) {
+            $id = (int) $option['product_option_id'];
+            if (isset($fixed[$id])) {
+                continue;
+            }
+            $choice ??= ['values' => [], 'texts' => [], 'files' => []];
+            $answer = $posted[$id] ?? [];
+            unset($posted[$id]);
+            $name = self::plain($option['name'], 255);
+            if ($answer === []) {
+                if (!empty($option['required'])) {
+                    $missing[] = $name;
+                }
+                continue;
+            }
+            $type = $option['type'] ?? '';
+            if (!in_array($type, ['select', 'radio', 'checkbox'], true)) {
+                $text = $answer[0];
+                if ($type !== 'file') {
+                    $choice['texts'][$id] = $text;
+                } else {
+                    $upload = $this->model('tool/upload')->getUploadByCode($text);
+                    $text = self::plain($upload['name'] ?? '', 200);
+                    if ($text === '') {
+                        return null;
+                    }
+                    $choice['files'][$id] = $text;
+                }
+                $simple = false;
+                $known[$id] = $answer[0];
+                $words[] = $name . ': ' . self::plain($text, 200);
+                continue;
+            }
+            if ($type !== 'checkbox' && count($answer) > 1) {
+                return null;
+            }
+            $ids = [];
+            foreach ((array) ($option['product_option_value'] ?? []) as $value) {
+                // The product page leaves these out too (catalog/controller/product/product.php).
+                if (!in_array((string) $value['product_option_value_id'], $answer, true)
+                    || (!empty($value['subtract']) && (int) $value['quantity'] <= 0)) {
+                    continue;
+                }
+                $ids[] = (string) $value['product_option_value_id'];
+                $words[] = $name . ': ' . self::plain($value['name'], 255);
+                if ($value['price_prefix'] === '+') {
+                    $extra += (float) $value['price'];
+                } elseif ($value['price_prefix'] === '-') {
+                    $extra -= (float) $value['price'];
+                }
+            }
+            if (count($ids) !== count($answer)) {
+                return null;
+            }
+            sort($ids);
+            $simple = $simple && $type !== 'checkbox';
+            $known[$id] = $type === 'checkbox' ? $ids : $ids[0];
+            $choice['values'][$id] = $ids;
+        }
+        if ($posted) {
+            return null;
+        }
+        ksort($known);
+
+        return [
+            'id' => !$known ? '' : ($simple ? self::idOf($known) : (string) json_encode((object) $known, JSON_UNESCAPED_UNICODE)),
+            'name' => implode(', ', $words),
+            'extra' => $extra,
+            'missing' => implode(', ', $missing),
+            'choice' => $choice,
+        ];
+    }
+
+    /** One unit of these options as the store shows it, or '' where this visitor sees no price. */
+    public function priceShown(array $product, array $combination, int $quantity): string
+    {
+        return $this->pricesShown() ? $this->format($this->shownPrice($product, $combination, $quantity)) : '';
+    }
+
+    /**
+     * @return array<int, array<int, string>>|null option id => its answers; null when it is
+     *                                             neither way of writing them
+     */
+    private static function decodeChosen(string $chosen): ?array
+    {
+        $out = [];
+        if (self::isId($chosen)) {
+            foreach (explode(',', $chosen) as $pair) {
+                [$id, $value] = explode(':', $pair);
+                $out[(int) $id] = [$value];
+            }
+
+            return $out;
+        }
+        $rows = $chosen === '' ? [] : (strlen($chosen) <= 4000 ? json_decode($chosen, true) : null);
+        if (!is_array($rows)) {
+            return null;
+        }
+        foreach ($rows as $id => $answer) {
+            $answer = array_filter((array) $answer, 'is_scalar');
+            $answer = array_values(array_unique(array_filter(array_map(static fn ($one): string => trim((string) $one), $answer), 'strlen')));
+            if ((int) $id > 0 && $answer) {
+                $out[(int) $id] = $answer;
+            }
         }
 
         return $out;
@@ -433,7 +631,7 @@ class OptionGrid
             $productId = is_array($row) && is_numeric($row['product_id'] ?? null) ? (int) $row['product_id'] : 0;
             $quantity = is_array($row) && is_numeric($row['quantity'] ?? null) ? (int) $row['quantity'] : 0;
             $id = is_array($row) ? ($row['option'] ?? null) : null;
-            if ($productId > 0 && $quantity > 0 && self::isId($id)) {
+            if ($productId > 0 && $quantity > 0 && is_string($id) && $id !== '' && (self::isId($id) || self::decodeChosen($id) !== null)) {
                 $items[$productId][$id] = min(999999, ($items[$productId][$id] ?? 0) + $quantity);
             }
         }

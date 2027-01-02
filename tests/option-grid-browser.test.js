@@ -13,6 +13,8 @@
  *   J7 dress(): do not pass --tq-good, --tq-bad and --tq-warn on.
  *   J8 border(): answer null always (no lines around the boxes on a mid-gray page).
  *   J9 dress(): write over a theme's own --tq-input-border.
+ *   J10 quote-app.js: add a product page's row without asking for its options, leave out the
+ *       chosen ones, or add a tile whose product needs a choice.
  *
  * Run: node tests/option-grid-browser.test.js   (exit 0 = all passed)
  */
@@ -211,6 +213,74 @@ test('the quote list keeps options apart, refuses what does not fit, and sends e
   assert.deepEqual(saved(), []);
 });
 
+test('the product page\'s button and a tile ask the store about the options', async () => {
+  const root = new El();
+  root.attrs['data-config'] = JSON.stringify({ submitUrl: '/quote', rowUrl: '/row', listEnabled: true, listingButtons: true, text: { added: 'Added' } });
+  root.querySelector = () => new El();
+  root.querySelectorAll = () => [];
+  const [add, note] = [new El(), new El()];
+  const block = new El();
+  block.attrs = { 'data-product-id': '42', 'data-name': 'Tee', 'data-sku': 'TEE' };
+  block.querySelector = (what) => ({ '[data-tackquote-add]': add, '[data-tackquote-note]': note })[what] || null;
+  const fields = [
+    { name: 'option[8]', type: 'select-one', value: '82' },
+    { name: 'option[5]', type: 'radio', value: '51', checked: true },
+    { name: 'option[5]', type: 'radio', value: '52', checked: false },
+    { name: 'option[3][]', type: 'checkbox', value: '31', checked: true },
+    { name: 'option[3][]', type: 'checkbox', value: '32', checked: true },
+    { name: 'option[4]', type: 'text', value: 'Hi' },
+  ];
+  const tile = new El();
+  const card = new El();
+  card.querySelector = () => null;
+  tile.querySelector = () => null;
+  const hidden = { value: '7', closest: (what) => (what === 'form' ? tile : card) };
+  const kept = {};
+  global.window = {
+    localStorage: { getItem: (key) => kept[key] || null, setItem: (key, value) => { kept[key] = value; } },
+    setTimeout: () => 0,
+    location: {},
+  };
+  global.document = {
+    body: new El(),
+    addEventListener() {},
+    getElementById: () => root,
+    createElement: () => new El(),
+    querySelector: (what) => (what === '[data-tackquote-product]' ? block : null),
+    querySelectorAll: (what) => (what.startsWith('[name') ? fields : what.startsWith('.product-thumb') ? [hidden] : []),
+  };
+  let answer;
+  const asked = [];
+  global.fetch = (url, options) => {
+    asked.push([url, ...new URLSearchParams(options.body).values()]);
+    return answer ? Promise.resolve({ json: () => Promise.resolve(answer) }) : Promise.reject(new Error('away'));
+  };
+  delete require.cache[require.resolve(js('quote-app.js'))];
+  require(js('quote-app.js'));
+  const press = async (button) => {
+    button.on.click({ preventDefault() {} });
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  const saved = () => JSON.parse(kept.tack_quote_list || '[]').map((row) => [row.productId, row.option, row.name, row.price]);
+
+  answer = { error: 'Choose Size', href: '/tee' };
+  await press(add);
+  assert.deepEqual([note.textContent, saved(), add.disabled], ['Choose Size', [], false]);
+  answer = { option: '5:51,8:82', name: 'Tee (Size: M)', price: '$9' };
+  await press(add);
+  assert.deepEqual(saved(), [[42, '5:51,8:82', 'Tee (Size: M)', '$9']]);
+  assert.equal(note.textContent, 'Added');
+  assert.deepEqual([asked[1][1], JSON.parse(asked[1][2])], ['42', { 8: '82', 5: '51', 3: ['31', '32'], 4: 'Hi' }]);
+
+  const button = tile.children[0];
+  answer = { error: 'Choose Size', href: '/index.php?product_id=7' };
+  await press(button);
+  assert.deepEqual([window.location.href, saved().length], ['/index.php?product_id=7', 1]);
+  answer = null;
+  await press(button);
+  assert.equal(saved().length, 2, 'no answer: added, and the server says it at the end');
+});
+
 test('the page gives the shared grid everything it calls', async () => {
   const shared = fs.readFileSync(js('shared/option-grid.js'), 'utf8');
   const called = [...new Set([...shared.matchAll(/\bctx\.(\w+)\(/g)].map((m) => m[1]))];
@@ -251,4 +321,61 @@ test('the page gives the shared grid everything it calls', async () => {
   assert.ok(given, 'the grid was drawn');
   assert.deepEqual([...called, 'openQuote'].filter((name) => typeof given[name] !== 'function'), []);
   for (const name of ['--tq-good', '--tq-bad', '--tq-warn']) assert.equal(set[name], 'rgb(0, 0, 0)', name);
+});
+
+test('the layout module\'s button sends the chosen options too', async () => {
+  const twig = fs.readFileSync(path.join(__dirname, '../catalog/view/template/module/tackquotes.twig'), 'utf8');
+  const script = twig.match(/<script[^>]*><!--([\s\S]*?)\/\/--><\/script>/)[1];
+  const el = {};
+  const fields = [
+    { name: 'option[8]', type: 'select-one', value: '82' },
+    { name: 'option[5]', type: 'radio', value: '52', checked: false },
+    { name: 'option[3][]', type: 'checkbox', value: '31', checked: true },
+  ];
+  const document = {
+    getElementById: (id) => (el[id] = el[id] || Object.assign(new El(), { style: {} })),
+    querySelectorAll: () => fields,
+  };
+  let sent;
+  const fetch = (_, options) => {
+    sent = new URLSearchParams(options.body);
+    return answer ? Promise.resolve({ json: () => Promise.resolve(answer) }) : Promise.reject(new Error('offline'));
+  };
+  let answer = { success: 'Sent' };
+  vm.runInNewContext(script, { document, fetch, URLSearchParams });
+  el['tackquote-submit'].on.click();
+  assert.deepEqual(JSON.parse(sent.get('option')), { 8: '82', 3: ['31'] });
+
+  // The form follows the page's quantity until the shopper types one in it.
+  const open = el['tackquote-open-btn'];
+  const own = el['tackquote-quantity'];
+  for (const wanted of ['6', '9']) {
+    document.getElementById('input-quantity').value = wanted;
+    open.on.click();
+    assert.equal(own.value, wanted);
+  }
+  own.value = '3';
+  own.on.input();
+  open.on.click();
+  assert.equal(own.value, '3');
+
+  // Only the newest message is in the page.
+  const press = async () => {
+    el['tackquote-submit'].on.click();
+    await new Promise((resolve) => setImmediate(resolve));
+    return ['error', 'success'].map((id) => [el[`tackquote-${id}`].textContent, el[`tackquote-${id}`].style.display]);
+  };
+  assert.deepEqual(await press(), [['', 'none'], ['Sent', 'block']]);
+  // An error, the limit's too, leaves the form filled in and ready to send again.
+  el['tackquote-email'].value = 'a@example.com';
+  el['tackquote-note'].value = 'Blue please';
+  answer = { error: 'Email missing' };
+  assert.deepEqual(await press(), [['Email missing', 'block'], ['', 'none']]);
+  assert.deepEqual(
+    ['email', 'note', 'quantity'].map((id) => el[`tackquote-${id}`].value),
+    ['a@example.com', 'Blue please', '3']
+  );
+  assert.equal(el['tackquote-submit'].disabled, false);
+  answer = null;
+  assert.deepEqual(await press(), [['Could not reach TackQuote. Please try again.', 'block'], ['', 'none']]);
 });

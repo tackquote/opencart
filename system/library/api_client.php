@@ -33,7 +33,7 @@ class ApiClient
      * "version"; tests/run.php fails when the two differ (install.json is what OpenCart
      * records for the installed extension, and the library cannot read it at runtime).
      */
-    public const VERSION = '1.8.0';
+    public const VERSION = '1.8.1';
 
     /** @var string */
     protected string $baseUrl;
@@ -60,9 +60,10 @@ class ApiClient
 
     /**
      * The last non-2xx answer: `status` (0 = no answer at all) and TackQuote's machine
-     * `code` when it sent one (`api_key_invalid` on a revoked key). Null after a 2xx.
+     * `code` when it sent one (`api_key_invalid` on a revoked key), and the `fields` it
+     * refuses. Null after a 2xx.
      *
-     * @var array{status: int, code: string}|null
+     * @var array{status: int, code: string, fields?: string[]}|null
      */
     public ?array $lastFailure = null;
 
@@ -218,6 +219,7 @@ class ApiClient
             $this->lastFailure = [
                 'status' => $httpCode,
                 'code' => is_array($data) && is_string($data['code'] ?? null) ? $data['code'] : '',
+                'fields' => self::refusedFields($data),
             ];
 
             return ['status' => $httpCode, 'data' => is_array($data) ? $data : [], 'error' => $message];
@@ -226,6 +228,28 @@ class ApiClient
         $this->lastFailure = null;
 
         return ['status' => $httpCode, 'data' => is_array($data) ? $data : [], 'error' => null];
+    }
+
+    /**
+     * The fields an answer refuses, by their path in the request ("buyerEmail",
+     * "lineItems.0.name"). Such an answer has a list for a `message`, written for developers.
+     * An older TackQuote sends only that list, where each text starts with the path.
+     *
+     * @param mixed $data the decoded answer
+     *
+     * @return string[] empty when the message is a sentence written for people
+     */
+    private static function refusedFields($data): array
+    {
+        $fields = [];
+        foreach (is_array($data) && is_array($data['fields'] ?? null) ? $data['fields'] : [] as $field) {
+            $fields[] = is_array($field) && is_string($field['field'] ?? null) ? $field['field'] : '';
+        }
+        foreach (!$fields && is_array($data) && is_array($data['message'] ?? null) ? $data['message'] : [] as $text) {
+            $fields[] = is_string($text) ? (string) strtok($text, ' ') : '';
+        }
+
+        return $fields;
     }
 
     /**

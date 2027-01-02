@@ -390,8 +390,8 @@ class Tackquotes extends Controller
                 // Passed through exactly as typed. Not truncated to fit
                 // `buyers.first_name` (varchar(255)): silently storing half a surname is
                 // the same "quietly wrong data" problem this change exists to remove, and
-                // the endpoint answers an over-long value with a message naming the field
-                // and the limit, which ApiClient surfaces to the shopper verbatim.
+                // the endpoint refuses an over-long value and names the field, which
+                // shopperError() tells the shopper.
                 $payload[$field] = $value;
             }
         }
@@ -411,11 +411,15 @@ class Tackquotes extends Controller
         $result = $this->optionGrid()->sendQuote($client, $payload);
 
         if (is_string($result)) {
-            // The call failed. Lane n10 G4: TackQuote's own message only for 400/422,
-            // where it names the field to fix; any other failure (no answer, 401, 403,
-            // 404, 5xx) is the store's one fixed line, so a key or plan message never
-            // reaches a shopper. G5: a revoked key hides the buttons until a successful
-            // Test connection.
+            // The call failed. The shopper reads the store's own words (shopperError()); what
+            // TackQuote wrote is for the store's log. G5: a revoked key hides the buttons
+            // until a successful Test connection.
+            $this->log->write(sprintf(
+                'TackQuote: a quote request was not taken (HTTP %d %s): %s',
+                $client->lastFailure['status'] ?? 0,
+                $client->lastFailure['code'] ?? '',
+                substr((string) preg_replace('/\s+/', ' ', $result), 0, 500)
+            ));
             if (RegistrationForm::isKeyRevoked($client->lastFailure)) {
                 RegistrationForm::markKeyRevoked($this->registry->get('cache'), $apiKey);
             }
@@ -423,7 +427,22 @@ class Tackquotes extends Controller
             return ['error' => RegistrationForm::shopperError(
                 $client->lastFailure,
                 $result,
-                $this->language->get('error_unavailable')
+                [
+                    'unavailable' => $this->language->get('error_unavailable'),
+                    'email' => $this->language->get('error_email'),
+                    'check' => $this->language->get('error_check'),
+                    'company_only' => $this->language->get('error_company_only'),
+                    'work_email' => $this->language->get('error_work_email'),
+                    'labels' => [
+                        'firstName' => $this->language->get('text_first_name'),
+                        'lastName' => $this->language->get('text_last_name'),
+                        'companyName' => $this->language->get('text_company'),
+                        'phone' => $this->language->get('text_telephone'),
+                        'note' => $this->language->get('text_note_name'),
+                        'company' => $this->language->get('text_registration'),
+                        'customFields' => $this->language->get('text_registration'),
+                    ],
+                ]
             )];
         }
 

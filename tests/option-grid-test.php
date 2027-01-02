@@ -113,6 +113,8 @@ class ChoiceRows
     /** @var array<int, array<string, string>> */
     public static array $rows = [];
     public static bool $refuses = false;
+    /** The database's clock, in months. */
+    public static int $month = 0;
 
     /** The answer to a statement on that table, or null for any other statement. */
     public static function answer(string $sql): ?object
@@ -128,7 +130,11 @@ class ChoiceRows
             $id = array_search($m[1], array_column(self::$rows, 'hash', 'choice_id'), true);
             $row = $id === false ? [] : ['choice_id' => (string) $id];
         } elseif (preg_match("/^INSERT IGNORE .* `hash` = '(\w{64})', `product_id` = '(\d+)', `choice` = '(.*)', `date_added` = NOW\(\)$/s", $sql, $m) === 1) {
-            self::$rows[] = ['choice_id' => count(self::$rows) + 1, 'hash' => $m[1], 'product_id' => $m[2], 'choice' => stripslashes($m[3])];
+            self::$rows[] = ['month' => self::$month, 'choice_id' => (int) array_key_last(self::$rows) + (self::$rows ? 2 : 1), 'hash' => $m[1], 'product_id' => $m[2], 'choice' => stripslashes($m[3])];
+        } elseif (preg_match("/^UPDATE .* SET `date_added` = NOW\(\) WHERE `choice_id` = '(\d+)'$/", $sql, $m) === 1) {
+            self::$rows[(int) $m[1] - 1]['month'] = self::$month;
+        } elseif (preg_match('/^DELETE .* WHERE `date_added` < DATE_SUB\(NOW\(\), INTERVAL (\d+) MONTH\) LIMIT \d+$/', $sql, $m) === 1) {
+            self::$rows = array_filter(self::$rows, static fn (array $row): bool => $row['month'] >= self::$month - (int) $m[1]);
         } elseif (preg_match("/^SELECT `choice` .*`choice_id` = '(\d+)' AND `product_id` = '(\d+)'$/", $sql, $m) === 1) {
             $row = self::$rows[(int) $m[1] - 1] ?? [];
             $row = ($row['product_id'] ?? '') === $m[2] ? ['choice' => $row['choice']] : [];
@@ -760,6 +766,7 @@ check('a TackQuote that no longer takes the store ids still gets the quote', fun
     GridTestClient::$capabilities = ['option_grid', 'store_line_ids'];
     $client = new class('https://api.tackquote.com/v1', 'sk_live_grid') extends GridTestClient {
         public int $status = 422;
+        public string $says = 'lineItems.0.property storeProductId should not exist';
         public array $quotes = [];
 
         public function createQuoteRequest(array $payload)
@@ -768,7 +775,7 @@ check('a TackQuote that no longer takes the store ids still gets the quote', fun
             $named = isset($payload['lineItems'][0]['storeProductId']);
             $this->lastFailure = $named ? ['status' => $this->status, 'code' => ''] : null;
 
-            return $named ? 'property storeProductId should not exist' : ['id' => 'q-1'];
+            return $named ? $this->says : ['id' => 'q-1'];
         }
     };
     $grid = new OptionGrid($registry, $client);
@@ -776,10 +783,15 @@ check('a TackQuote that no longer takes the store ids still gets the quote', fun
     $payload = ['buyerEmail' => 'buyer@example.test', 'lineItems' => $lines];
     assertTrue(is_string($grid->sendQuote($client, $payload)) && count($client->quotes) === 1, 'any other failure is sent once');
     $client->status = 400;
+    $client->says = 'firstName must be shorter than or equal to 100 characters';
+    assertSame($client->says, $grid->sendQuote($client, $payload), 'a 400 about what the shopper typed is the answer');
+    assertSame(2, count($client->quotes), 'sent once');
+    assertTrue($grid->storeIds(42, $grid->choose($grid->product(42), S_RED)) !== [], 'and no other shopper loses the store ids');
+    $client->says = 'lineItems.0.property storeProductId should not exist';
     assertSame(['id' => 'q-1'], $grid->sendQuote($client, $payload), 'sent again without them');
     assertSame(['buyerEmail' => 'buyer@example.test', 'lineItems' => [
         array_diff_key($lines[0], ['storeProductId' => 1, 'storeOption' => 1]),
-    ]], $client->quotes[2], 'nothing else changes');
+    ]], $client->quotes[3], 'nothing else changes');
     assertSame([], $grid->storeIds(42, $grid->choose($grid->product(42), S_RED)), 'and left out from then on');
     assertTrue($grid->isSupported(), 'the grid itself stays');
 });
@@ -1024,6 +1036,43 @@ function gridAdmin(?array $capabilities, array $post = [], array $config = []): 
         'module_tackquotes_option_grid' => '1',
     ], GridTestAdmin::class);
 }
+
+check('a kept choice goes two years after its last quote, not sooner', function () {
+    ChoiceRows::$rows = [];
+    $keep = static fn (string $text): string => (new \Opencart\System\Library\Extension\Tack\ChosenOptions(new GridTestDb()))->keep(42, ['values' => [], 'texts' => [5 => $text], 'files' => []]);
+    try {
+        $keep('quoted once');
+        $again = $keep('quoted again');
+        ChoiceRows::$month = 20;
+        assertSame($again, $keep('quoted again'), 'the same row');
+        ChoiceRows::$month = 24;
+        $keep('new');
+        assertSame(3, count(ChoiceRows::$rows), 'a quote can still be open');
+        ChoiceRows::$month = 25;
+        $keep('newer');
+        assertSame(['quoted again', 'new', 'newer'], array_map(
+            static fn (array $row): string => json_decode($row['choice'], true)['texts'][5],
+            array_values(ChoiceRows::$rows)
+        ), 'only the one not quoted since');
+    } finally {
+        ChoiceRows::$month = 0;
+        ChoiceRows::$rows = [];
+    }
+});
+
+check('what an older release kept about TackQuote is asked again', function () {
+    $registry = gridWorld();
+    $key = 'tackquotes.gridsupport.' . substr(hash('sha256', 'https://api.tackquote.com/v1|sk_live_grid'), 0, 32);
+    // Written by 1.7.1, minutes before the update.
+    $registry->get('cache')->set($key, ['supported' => true, 'needs_key' => false, 'until' => time() + 3000], 3600);
+    GridTestClient::$capabilities = ['option_grid', OptionGrid::CAPABILITY_STORE_IDS];
+    $pings = GridTestClient::$pings;
+    $grid = new OptionGrid($registry, new GridTestClient('https://api.tackquote.com/v1', 'sk_live_grid'));
+    $none = ['id' => '', 'choice' => null];
+    assertSame(['storeProductId' => '42'], $grid->storeIds(42, $none), 'at once');
+    $grid->storeIds(42, $none);
+    assertSame($pings + 1, GridTestClient::$pings, 'and asked once');
+});
 
 const NEEDS_KEY = ['lifecycle', 'option_grid_needs_key'];
 

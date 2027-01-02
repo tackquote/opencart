@@ -114,6 +114,10 @@ class Tackquotes extends Controller
             $json['error'] = $this->language->get('error_email');
         }
 
+        if (!$json && !$this->withinRateLimit()) {
+            $json['error'] = $this->language->get('error_throttled');
+        }
+
         $lineItems = [];
         if (!$json && $productId) {
             $this->load->model('catalog/product');

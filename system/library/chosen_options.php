@@ -20,6 +20,8 @@ class ChosenOptions
 
     private const MARK = '9999999999:';
     private const MAX_BYTES = 60000;
+    /** The store cannot know which quotes are still open, so a choice is kept this long after its last quote. */
+    private const KEEP_MONTHS = 24;
 
     private $db;
 
@@ -64,7 +66,13 @@ class ChosenOptions
             $hash = hash('sha256', $productId . ' ' . $json);
             $find = "SELECT `choice_id` FROM `" . DB_PREFIX . self::TABLE . "` WHERE `hash` = '" . $hash . "'";
             $id = (int) ($this->db->query($find)->row['choice_id'] ?? 0);
-            if ($id <= 0) {
+            if ($id > 0) {
+                $this->db->query("UPDATE `" . DB_PREFIX . self::TABLE . "` SET `date_added` = NOW() WHERE `choice_id` = '" . $id . "'");
+            } else {
+                $this->db->query(
+                    "DELETE FROM `" . DB_PREFIX . self::TABLE . "`"
+                    . " WHERE `date_added` < DATE_SUB(NOW(), INTERVAL " . self::KEEP_MONTHS . " MONTH) LIMIT 500"
+                );
                 $this->db->query(
                     "INSERT IGNORE INTO `" . DB_PREFIX . self::TABLE . "` SET `hash` = '" . $hash . "',"
                     . " `product_id` = '" . $productId . "', `choice` = '" . $this->db->escape($json) . "', `date_added` = NOW()"

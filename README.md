@@ -44,12 +44,21 @@ exactly these names.
 > invariant from `scripts/package-integrations.sh`; that script is not part of this
 > repository — `scripts/package.sh` builds the artifacts here.)
 
-> **Next release.** "Add to Quote" and "Request a Quote" on a product with options ask for the
-> options the shopper chose: they are in the name of the quote line, at the price your cart would
-> charge for them. Before, the quote had the product's own name and base price. A required option
-> that is not chosen is named to the shopper, and the quote button on a category page opens the
-> product first, as your store's own Add to Cart does. Of an uploaded file the quote has the
-> name; the file itself is under System > Maintenance > Uploads.
+> **New in 1.8.0 (2027-01-02).**
+>
+> - **Orders at the agreed prices.** An accepted quote that TackQuote turns into an order here has
+>   the prices, options, discount, shipping and tax the buyer accepted, and is placed once.
+> - **The order email says how the quote is paid.** OpenCart's email told the buyer that the order
+>   waits for a payment to be confirmed. For an order from an accepted quote it now says that payment
+>   is as agreed on the quote. All other order emails stay as they are.
+> - **The quote buttons ask for what the shopper chose.** On a product with options, the chosen
+>   options are in the name of the quote line, at the price your cart would charge for them. Before,
+>   the quote had the product's own name and base price. If a required option is not chosen, the
+>   shopper is told which. The quote button on a category page opens the product first, as your
+>   store's own Add to Cart does. Of an uploaded file the quote has the name; the file itself is
+>   under System > Maintenance > Uploads.
+> - Long option names in the grid wrap instead of being cut, and the quote list button no longer
+>   covers the grid's message or its buttons.
 
 > **New in 1.7.1 (2027-01-02).** Messages, order limits and quantity boxes of the size and color
 > grid can now be read on gray page backgrounds. White, light and dark pages look as before.
@@ -697,6 +706,9 @@ options as the size and color grid does (`<product option id>:<product option va
   because that one never writes to the customer's account. Shipping and tax have their own rows.
 - A product whose required option the quote does not name is still placed, and its line is in
   `options_missing`; TackQuote tells the seller to choose it.
+- When every choice is from a list or radio buttons, TackQuote can name the options on the order it
+  places for the accepted quote. With ticked boxes, a text or a file it cannot, and it does not place
+  that order. The quote line's name has all of them, so add the order in your store yourself.
 - Status, email and customer account are as for `order.add` below.
 
 ### `POST index.php?route=extension/tack/api/order.add`
@@ -718,7 +730,9 @@ Body is `application/x-www-form-urlencoded`:
 - The order lands on the store's configured default order status
   (`config_order_status_id`), so the merchant sees a real order. OpenCart emails
   the buyer its own order confirmation at that moment, as for any new order:
-  `notify = false` keeps out only the later status emails.
+  `notify = false` keeps out only the later status emails. The email's first sentence and payment
+  method say that payment is as agreed on the quote. On a store whose language this extension does
+  not ship, OpenCart's own sentence stays and the payment method is "TackQuote".
 - The order is attached to an existing customer account when the email matches
   exactly; **no account is created** (guest order, `customer_id = 0`, otherwise).
 - **No tax is calculated.** There is no shipping/payment address to resolve a

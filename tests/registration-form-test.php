@@ -184,3 +184,14 @@ check('client: lifecycle is POSTed with {event, pluginVersion}; an older TackQuo
     assertSame([], $older->paths, 'no call to a server without the route');
     assertTrue(!$older->notifyLifecycle('exploded', null), 'unknown event refused');
 });
+
+check('each time the module is on a page its form gets ids of its own', function () {
+    [$controller] = makeStorefront([], new RegTestCache());
+    $controller->config->set('module_tackquotes_status', 1);
+    $controller->request->get['product_id'] = 42;
+    $controller->index();
+    $controller->index();
+    $ids = array_map(static fn (array $call): string => $call['data']['tackquote_uid'] ?? '', $controller->load->viewCalls);
+    assertTrue(count($ids) === 2 && $ids[0] !== $ids[1] && $ids[0] !== '' && $ids[1] !== '', json_encode($ids));
+    assertTrue(strpos(implode(' ', $ids), 'tackquote-list') === false, 'not the quote list\'s');
+});

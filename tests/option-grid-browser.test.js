@@ -202,7 +202,7 @@ test('the quote list keeps options apart, refuses what does not fit, and sends e
   assert.equal(found['[data-tackquote-error]'].textContent, 'Full');
   assert.equal(saved().length, 3, 'all or none');
 
-  found['#tackquote-email'].value = 'buyer@example.com';
+  found['[name="email"]'].value = 'buyer@example.com';
   found['[data-tackquote-submit]'].on.click();
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual([sent[0].get('items[0][product_id]'), sent[0].get('items[0][quantity]'), sent[0].get('items[1][product_id]')], ['42', '2', null]);
@@ -325,7 +325,7 @@ test('the page gives the shared grid everything it calls', async () => {
 
 test('the layout module\'s button sends the chosen options too', async () => {
   const twig = fs.readFileSync(path.join(__dirname, '../catalog/view/template/module/tackquotes.twig'), 'utf8');
-  const script = twig.match(/<script[^>]*><!--([\s\S]*?)\/\/--><\/script>/)[1];
+  const script = twig.match(/<script[^>]*><!--([\s\S]*?)\/\/--><\/script>/)[1].replace('{{ tackquote_uid }}', 'one');
   const el = {};
   const fields = [
     { name: 'option[8]', type: 'select-one', value: '82' },
@@ -343,12 +343,12 @@ test('the layout module\'s button sends the chosen options too', async () => {
   };
   let answer = { success: 'Sent' };
   vm.runInNewContext(script, { document, fetch, URLSearchParams });
-  el['tackquote-submit'].on.click();
+  el['one-submit'].on.click();
   assert.deepEqual(JSON.parse(sent.get('option')), { 8: '82', 3: ['31'] });
 
   // The form follows the page's quantity until the shopper types one in it.
-  const open = el['tackquote-open-btn'];
-  const own = el['tackquote-quantity'];
+  const open = el['one-open-btn'];
+  const own = el['one-quantity'];
   for (const wanted of ['6', '9']) {
     document.getElementById('input-quantity').value = wanted;
     open.on.click();
@@ -361,21 +361,36 @@ test('the layout module\'s button sends the chosen options too', async () => {
 
   // Only the newest message is in the page.
   const press = async () => {
-    el['tackquote-submit'].on.click();
+    el['one-submit'].on.click();
     await new Promise((resolve) => setImmediate(resolve));
-    return ['error', 'success'].map((id) => [el[`tackquote-${id}`].textContent, el[`tackquote-${id}`].style.display]);
+    return ['error', 'success'].map((id) => [el[`one-${id}`].textContent, el[`one-${id}`].style.display]);
   };
   assert.deepEqual(await press(), [['', 'none'], ['Sent', 'block']]);
   // An error, the limit's too, leaves the form filled in and ready to send again.
-  el['tackquote-email'].value = 'a@example.com';
-  el['tackquote-note'].value = 'Blue please';
+  el['one-email'].value = 'a@example.com';
+  el['one-note'].value = 'Blue please';
   answer = { error: 'Email missing' };
   assert.deepEqual(await press(), [['Email missing', 'block'], ['', 'none']]);
   assert.deepEqual(
-    ['email', 'note', 'quantity'].map((id) => el[`tackquote-${id}`].value),
+    ['email', 'note', 'quantity'].map((id) => el[`one-${id}`].value),
     ['a@example.com', 'Blue please', '3']
   );
-  assert.equal(el['tackquote-submit'].disabled, false);
+  assert.equal(el['one-submit'].disabled, false);
   answer = null;
   assert.deepEqual(await press(), [['Could not reach TackQuote. Please try again.', 'block'], ['', 'none']]);
+});
+
+test('no id of one form is in another, and every label names a field of its own form', () => {
+  const read = (file) => fs.readFileSync(path.join(__dirname, '../catalog/view/template', file), 'utf8');
+  const ids = (twig) => [...twig.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
+  const twigs = { module: read('module/tackquotes.twig'), list: read('quote/drawer.twig') };
+  for (const twig of Object.values(twigs)) {
+    const own = ids(twig);
+    assert.ok(own.length > 5);
+    assert.equal(new Set(own).size, own.length);
+    for (const [, name] of twig.matchAll(/\s(?:for|aria-labelledby|aria-describedby)="([^"]+)"/g)) assert.ok(own.includes(name), name);
+  }
+  // The module can be on the page twice, so each of its ids starts with its own number.
+  assert.deepEqual(ids(twigs.module).filter((id) => !id.startsWith('{{ tackquote_uid }}-')), []);
+  assert.deepEqual(ids(twigs.list).filter((id) => !id.startsWith('tackquote-list-') && id !== 'tackquote-app'), []);
 });

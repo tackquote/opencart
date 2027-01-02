@@ -10,6 +10,9 @@
   keeps working under a Content-Security-Policy that forbids inline script — the app file is
   a real asset request. Only the SUBMIT URL and display strings live here; prices never do,
   because the server re-resolves every line from the catalog.
+
+  The ids start with `tackquote-list-`, which no other form of this extension uses; quote-app.js
+  finds the fields by name.
 #}
 <link rel="stylesheet" href="{{ tackquote_asset_base }}stylesheet/tack/quote.css?v={{ tackquote_asset_version }}">
 
@@ -41,9 +44,9 @@
   </button>
 
   <div class="tackquote-overlay" data-tackquote-overlay hidden>
-    <div class="tackquote-panel" role="dialog" aria-modal="true" aria-labelledby="tackquote-heading">
+    <div class="tackquote-panel" role="dialog" aria-modal="true" aria-labelledby="tackquote-list-heading">
       <div class="tackquote-panel__head">
-        <h2 class="tackquote-panel__title" id="tackquote-heading">{{ text_drawer_title }}</h2>
+        <h2 class="tackquote-panel__title" id="tackquote-list-heading">{{ text_drawer_title }}</h2>
         <button type="button" class="tackquote-close" data-tackquote-close aria-label="{{ button_close }}">&times;</button>
       </div>
 
@@ -64,27 +67,27 @@
         {# ── Step 2: who is asking ── #}
         <section class="tackquote-step" data-tackquote-step="2" hidden>
           <div class="tackquote-field">
-            <label for="tackquote-email">{{ text_email }} <span aria-hidden="true">*</span></label>
-            <input type="email" id="tackquote-email" name="email" required autocomplete="email">
+            <label for="tackquote-list-email">{{ text_email }} <span aria-hidden="true">*</span></label>
+            <input type="email" id="tackquote-list-email" name="email" required autocomplete="email">
           </div>
           <div class="tackquote-field-row">
             <div class="tackquote-field">
-              <label for="tackquote-first-name">{{ text_first_name }}</label>
-              <input type="text" id="tackquote-first-name" name="firstName" autocomplete="given-name">
+              <label for="tackquote-list-first-name">{{ text_first_name }}</label>
+              <input type="text" id="tackquote-list-first-name" name="firstName" autocomplete="given-name">
             </div>
             <div class="tackquote-field">
-              <label for="tackquote-last-name">{{ text_last_name }}</label>
-              <input type="text" id="tackquote-last-name" name="lastName" autocomplete="family-name">
+              <label for="tackquote-list-last-name">{{ text_last_name }}</label>
+              <input type="text" id="tackquote-list-last-name" name="lastName" autocomplete="family-name">
             </div>
           </div>
           <div class="tackquote-field-row">
             <div class="tackquote-field">
-              <label for="tackquote-company">{{ text_company }}</label>
-              <input type="text" id="tackquote-company" name="company" autocomplete="organization">
+              <label for="tackquote-list-company">{{ text_company }}</label>
+              <input type="text" id="tackquote-list-company" name="company" autocomplete="organization">
             </div>
             <div class="tackquote-field">
-              <label for="tackquote-telephone">{{ text_telephone }}</label>
-              <input type="tel" id="tackquote-telephone" name="telephone" autocomplete="tel">
+              <label for="tackquote-list-telephone">{{ text_telephone }}</label>
+              <input type="tel" id="tackquote-list-telephone" name="telephone" autocomplete="tel">
             </div>
           </div>
           {% if tackquote_registration_html %}
@@ -95,8 +98,8 @@
           </fieldset>
           {% endif %}
           <div class="tackquote-field">
-            <label for="tackquote-note">{{ text_note }}</label>
-            <textarea id="tackquote-note" name="note" rows="3"></textarea>
+            <label for="tackquote-list-note">{{ text_note }}</label>
+            <textarea id="tackquote-list-note" name="note" rows="3"></textarea>
           </div>
         </section>
 

@@ -175,7 +175,7 @@
     portal: root.querySelector('[data-tackquote-portal]'),
     error: root.querySelector('[data-tackquote-error]'),
     done: root.querySelector('[data-tackquote-done]'),
-    email: root.querySelector('#tackquote-email')
+    email: root.querySelector('[name="email"]')
   };
 
   var step = 1;
@@ -300,10 +300,10 @@
     }
     prefilled = true;
     var map = {
-      '#tackquote-email': config.customer.email,
-      '#tackquote-first-name': config.customer.firstName,
-      '#tackquote-last-name': config.customer.lastName,
-      '#tackquote-telephone': config.customer.telephone
+      '[name="email"]': config.customer.email,
+      '[name="firstName"]': config.customer.firstName,
+      '[name="lastName"]': config.customer.lastName,
+      '[name="telephone"]': config.customer.telephone
     };
     Object.keys(map).forEach(function (selector) {
       var field = root.querySelector(selector);
@@ -334,15 +334,15 @@
 
     var body = new URLSearchParams();
     body.set('email', email);
-    body.set('firstName', value('#tackquote-first-name'));
-    body.set('lastName', value('#tackquote-last-name'));
-    body.set('company', value('#tackquote-company'));
-    body.set('telephone', value('#tackquote-telephone'));
-    body.set('note', value('#tackquote-note'));
+    body.set('firstName', value('[name="firstName"]'));
+    body.set('lastName', value('[name="lastName"]'));
+    body.set('company', value('[name="company"]'));
+    body.set('telephone', value('[name="telephone"]'));
+    body.set('note', value('[name="note"]'));
     // Lane n10 G3: the seller's required details and own questions. Only fields that
     // apply to this request (company or individual) are sent; the server reads only the
     // keys the seller's policy names.
-    var isCompany = value('#tackquote-company') !== '';
+    var isCompany = value('[name="company"]') !== '';
     document.querySelectorAll('[data-tackquote-registration] .tackquote-reg-field').forEach(function (wrap) {
       var applies = wrap.getAttribute('data-tq-applies');
       if ((applies === 'company' && !isCompany) || (applies === 'buyer' && isCompany)) {
@@ -791,7 +791,7 @@
   // Lane n10 G3: show a company-only field when a company name is typed, and an
   // individual-only field when it is not.
   function bindRegistration() {
-    var company = document.querySelector('#tackquote-company');
+    var company = root.querySelector('[name="company"]');
     var sync = function () {
       var isCompany = !!company && company.value.trim() !== '';
       document.querySelectorAll('[data-tackquote-registration] .tackquote-reg-field').forEach(function (wrap) {

@@ -86,6 +86,8 @@ class Tackquotes extends Controller
             return '';
         }
 
+        // The module can be on one page more than once: each form's ids are its own.
+        $data['tackquote_uid'] = 'tackquote-form-' . bin2hex(random_bytes(4));
         $data['tackquote_product_id'] = $productId;
         $data['tackquote_button_label'] = $this->config->get('module_tackquotes_button_label')
             ?: $this->language->get('button_default_label');

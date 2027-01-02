@@ -719,10 +719,14 @@ options as the size and color grid does (`<product option id>:<product option va
 - **The order is finished whatever its email does.** OpenCart sends the order email before it gives
   the order its status. If the mail server refuses or is away, the order is still placed, the reason
   is in the store's error log, and the answer has `"warnings": ["confirmation_email_not_sent"]`: that
-  email is not sent again, so write to the buyer yourself. An error of another extension that acts on
-  new orders is logged and does not stop the order either.
+  email is not sent again, so write to the buyer yourself. An error of anything else that acts on
+  new orders, such as another extension or the store's own alert email, does not stop the order
+  either: the answer has `"store_handler_failed"` in `warnings`, and the log names its route.
 - An order that stopped halfway answers `500` with the code `order_not_finished`, without paths or
   other details. The next request finishes the same order, under the same number.
+- **If the server dies in the middle of finishing an order**, the next request finishes it, and
+  OpenCart can take its products from stock twice. When the log of your store or server shows that
+  it stopped at such a moment, check the stock of the products on that order.
 - **An edit changes the money.** Saving an edit in Sales > Orders makes OpenCart calculate the
   order again at the store's own prices, without the quote's discount, shipping or tax.
 - `billingAddress` and `shippingAddress` (`firstName, lastName, company, street, street2, city,

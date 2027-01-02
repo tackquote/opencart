@@ -57,9 +57,9 @@ class GuardedAction extends Action
         }
     }
 
-    /** Whether the handler sends the buyer the order email (`mail/order`, or one put in its place). */
+    /** Whether the handler is OpenCart's own email to the buyer: `mail/order`, not its `alert` to the store. */
     public static function isOrderEmail(string $handler): bool
     {
-        return preg_match('/mail/i', $handler) === 1 && preg_match('/[.|\/]alert$/i', $handler) !== 1;
+        return preg_match('#^mail/order(?:[.|/](?!alert$)\w+)?$#', $handler) === 1;
     }
 }

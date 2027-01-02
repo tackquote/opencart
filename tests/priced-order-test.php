@@ -509,7 +509,7 @@ function pricedWithFailing(array $failing): array
 
 check('an order is placed when its email fails, and the answer says so', function () {
     [$status, $json, $db, $ran] = pricedWithFailing(['mail/order', 'mail/order.alert']);
-    assertSame([201, 100, ['confirmation_email_not_sent']], [$status, $json['order_id'] ?? null, $json['warnings'] ?? null], 'placed');
+    assertSame([201, 100, ['confirmation_email_not_sent', 'store_handler_failed']], [$status, $json['order_id'] ?? null, $json['warnings'] ?? null], 'placed');
     assertSame(1, $db->orders[100]['order_status_id'], 'not under Missing Orders');
     assertSame([100, 1], [$db->ledger['tqo_0123456789abcdef01234567']['order_id'], $db->ledger['tqo_0123456789abcdef01234567']['placed']], 'and known as placed');
     assertSame(
@@ -522,10 +522,28 @@ check('an order is placed when its email fails, and the answer says so', functio
     assertSame([200, 100, []], [$status, $json['order_id'], $json['warnings']], 'a repeat is that order');
 });
 
-check('only the buyer\'s email is a warning', function () {
-    foreach (['', 'mail/order.alert', 'extension/other/event/erp', 'event/activity.addHistory'] as $action) {
-        [$status, $json, $db] = pricedWithFailing([$action]);
-        assertSame([201, [], 1], [$status, $json['warnings'], $db->orders[100]['order_status_id']], $action);
+check('the warning tells the buyer\'s email from any other handler, each once', function () {
+    $other = ['store_handler_failed'];
+    foreach ([
+        [[], []],
+        [['mail/order'], ['confirmation_email_not_sent']],
+        [['mail/order.alert'], $other],
+        [['extension/other/event/erp'], $other],
+        [['event/activity.addHistory', 'extension/other/event/erp'], $other],
+    ] as [$failing, $warnings]) {
+        [$status, $json, $db] = pricedWithFailing($failing);
+        assertSame([201, $warnings, 1], [$status, $json['warnings'], $db->orders[100]['order_status_id']], implode(' ', $failing));
+        assertSame(count($failing), count($db->log), 'a line for each');
+        foreach ($failing as $i => $route) {
+            assertTrue(strpos($db->log[$i], $route . ' failed for order 100') !== false, 'the log names ' . $route);
+        }
+    }
+    $isEmail = ['\Opencart\System\Library\Extension\Tack\GuardedAction', 'isOrderEmail'];
+    foreach (['mail/order', 'mail/order.index', 'mail/order|add', 'mail/order/add'] as $route) {
+        assertSame(true, $isEmail($route), $route);
+    }
+    foreach (['mail/order.alert', 'mail/order|alert', 'mail/orders', 'mail/register', 'extension/mailchimp/event/order', 'extension/other/mail/order'] as $route) {
+        assertSame(false, $isEmail($route), $route);
     }
 });
 

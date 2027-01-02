@@ -459,7 +459,8 @@ class Order extends Controller
      * `options_missing_names` names them, by line); 200 with the order already placed for this `reference`, so a
      * request sent twice places one order (`cancelled` when the store has cancelled it since).
      * An order that was started and not finished is finished under its own number. `warnings` has
-     * `confirmation_email_not_sent` when the order is placed and the store's email failed;
+     * `confirmation_email_not_sent` when the order is placed and the store's email failed, and
+     * `store_handler_failed` when something else that acts on new orders did;
      * else `{ error, code, line }`.
      */
     public function priced(): void
@@ -1112,15 +1113,17 @@ class Order extends Controller
      *
      * The order gets its status whatever the store's event handlers do, the email first of all.
      *
-     * @return array<int, string> `confirmation_email_not_sent` when that email failed
+     * @return array<int, string> `confirmation_email_not_sent` when that email failed,
+     *                            `store_handler_failed` when another handler did (the log names it)
      */
     private function confirm(int $orderId, int $statusId, string $comment): array
     {
         $warnings = [];
         $failed = function (string $handler, \Throwable $e) use ($orderId, &$warnings): void {
             $this->log->write('TackQuote: ' . $handler . ' failed for order ' . $orderId . ': ' . $e->getMessage());
-            if (GuardedAction::isOrderEmail($handler)) {
-                $warnings = ['confirmation_email_not_sent'];
+            $warning = GuardedAction::isOrderEmail($handler) ? 'confirmation_email_not_sent' : 'store_handler_failed';
+            if (!in_array($warning, $warnings, true)) {
+                $warnings[] = $warning;
             }
         };
         $this->load->model('setting/event');

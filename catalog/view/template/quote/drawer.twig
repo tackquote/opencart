@@ -11,7 +11,7 @@
   a real asset request. Only the SUBMIT URL and display strings live here; prices never do,
   because the server re-resolves every line from the catalog.
 #}
-<link rel="stylesheet" href="{{ tackquote_asset_base }}stylesheet/tack/quote.css">
+<link rel="stylesheet" href="{{ tackquote_asset_base }}stylesheet/tack/quote.css?v={{ tackquote_asset_version }}">
 
 <div id="tackquote-app"
      data-config='{{ {
@@ -117,4 +117,4 @@
   </div>
 </div>
 
-<script src="{{ tackquote_asset_base }}javascript/tack/quote-app.js" defer></script>
+<script src="{{ tackquote_asset_base }}javascript/tack/quote-app.js?v={{ tackquote_asset_version }}" defer></script>

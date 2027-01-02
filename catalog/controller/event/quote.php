@@ -172,6 +172,9 @@ class Quote extends Controller
             'tackquote_grid_cart_url' => $this->url->link('checkout/cart', $language, true),
             'tackquote_grid_cart_info' => $this->url->link('common/cart.info', $language, true),
             'tackquote_asset_base' => 'extension/tack/catalog/view/',
+            // In every script and style address: a returning shopper's browser would otherwise
+            // keep the file of the version before.
+            'tackquote_asset_version' => ApiClient::VERSION,
         ]) . substr($output, $formEnd);
     }
 
@@ -300,6 +303,9 @@ class Quote extends Controller
             'tackquote_quote_only' => $this->quoteOnlyApplies(),
             'tackquote_submit_url' => $this->url->link('extension/tack/module/tackquotes.quoteList', 'language=' . $this->config->get('config_language'), true),
             'tackquote_asset_base' => 'extension/tack/catalog/view/',
+            // In every script and style address: a returning shopper's browser would otherwise
+            // keep the file of the version before.
+            'tackquote_asset_version' => ApiClient::VERSION,
             'tackquote_customer' => $customer,
             // Lane n10 G3: the seller's required company details and own questions, as
             // escaped HTML ('' when TackQuote has no policy to give).

@@ -46,6 +46,7 @@ exactly these names.
 
 > **New in 1.7.1 (2027-01-02).** Messages, order limits and quantity boxes of the size and color
 > grid can now be read on gray page backgrounds. White, light and dark pages look as before.
+> After an update shoppers get the new scripts and styles at once, not the ones their browser kept.
 
 > **New in 1.7.0 (2027-01-01).** A size and color grid on products with options, off by default:
 > shoppers type a quantity for each option and add them all to the cart, or ask for one quote,

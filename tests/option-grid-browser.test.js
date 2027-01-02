@@ -366,8 +366,16 @@ test('the layout module\'s button sends the chosen options too', async () => {
     return ['error', 'success'].map((id) => [el[`tackquote-${id}`].textContent, el[`tackquote-${id}`].style.display]);
   };
   assert.deepEqual(await press(), [['', 'none'], ['Sent', 'block']]);
+  // An error, the limit's too, leaves the form filled in and ready to send again.
+  el['tackquote-email'].value = 'a@example.com';
+  el['tackquote-note'].value = 'Blue please';
   answer = { error: 'Email missing' };
   assert.deepEqual(await press(), [['Email missing', 'block'], ['', 'none']]);
+  assert.deepEqual(
+    ['email', 'note', 'quantity'].map((id) => el[`tackquote-${id}`].value),
+    ['a@example.com', 'Blue please', '3']
+  );
+  assert.equal(el['tackquote-submit'].disabled, false);
   answer = null;
   assert.deepEqual(await press(), [['Could not reach TackQuote. Please try again.', 'block'], ['', 'none']]);
 });

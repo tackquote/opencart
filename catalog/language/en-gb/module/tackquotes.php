@@ -47,6 +47,7 @@ $_['error_choose']         = 'Choose or fill in the options of %1$s first: %2$s.
 $_['error_option_gone']    = 'One of these options is no longer available. Reload the page and choose again.';
 $_['error_list_full']      = 'Your quote list is full. Send this request first, then start another.';
 $_['error_throttled']      = 'Too many quote requests from this browser. Please wait a few minutes and try again.';
+$_['error_throttled_form'] = 'You have sent many quote requests in a short time. What you filled in is still here. Please wait a few minutes and send it again.';
 $_['error_not_configured'] = 'TackQuote is not configured on this store yet.';
 // Lane n10 G4: the one line a shopper sees for any failure except a field to fix.
 $_['error_unavailable']    = 'We could not send your quote request right now. Please try again later or contact the store.';

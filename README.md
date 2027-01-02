@@ -61,8 +61,8 @@ exactly these names.
 >   file, TackQuote tells you to add.
 > - **Is the order paid?** A new setting, *Order statuses that mean the order is paid*, tells TackQuote
 >   when to mark the quote of an order paid (see *The feed routes*). It is empty after the update.
-> - The quote form of the layout module takes five requests from one visitor in ten minutes, as the
->   quote list already did.
+> - The quote form of the layout module takes 30 requests from one visitor in ten minutes. After
+>   that it asks to wait, and keeps what was filled in.
 > - The quote form of the layout module starts with the quantity the shopper set on the product page,
 >   and shows only the newest message.
 > - Long option names in the grid and in the quote list wrap instead of being cut, on a phone too. Small text in the grid can

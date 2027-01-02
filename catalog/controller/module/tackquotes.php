@@ -38,6 +38,9 @@ class Tackquotes extends Controller
 
     private const THROTTLE_MAX_SUBMISSIONS = 5;
 
+    /** The single product form: a buyer may ask for one product after another. */
+    private const THROTTLE_MAX_SINGLE = 30;
+
     /**
      * Renders the "Request a Quote" button + modal for the product currently
      * being viewed. Returns '' (renders nothing) outside of a product page,
@@ -126,8 +129,8 @@ class Tackquotes extends Controller
                 $error = $this->optionError($product, $row);
                 if ($error !== '') {
                     $json['error'] = $error;
-                } elseif (!$this->withinRateLimit()) {
-                    $json['error'] = $this->language->get('error_throttled');
+                } elseif (!$this->withinRateLimit('tackquote_single_submissions', self::THROTTLE_MAX_SINGLE)) {
+                    $json['error'] = $this->language->get('error_throttled_form');
                 } else {
                     $lineItems = $row['id'] === ''
                         ? [$this->productLine($product, $productId, $quantity, $row)]
@@ -505,10 +508,10 @@ class Tackquotes extends Controller
      * This is abuse dampening, not access control — the API key and TackQuote's own limits
      * are the real boundary.
      */
-    private function withinRateLimit(): bool
+    private function withinRateLimit(string $key = 'tackquote_submissions', int $most = self::THROTTLE_MAX_SUBMISSIONS): bool
     {
         $now = time();
-        $window = $this->session->data['tackquote_submissions'] ?? [];
+        $window = $this->session->data[$key] ?? [];
 
         if (!is_array($window)) {
             $window = [];
@@ -518,13 +521,13 @@ class Tackquotes extends Controller
             return is_int($stamp) && ($now - $stamp) < self::THROTTLE_WINDOW_SECONDS;
         }));
 
-        if (count($window) >= self::THROTTLE_MAX_SUBMISSIONS) {
-            $this->session->data['tackquote_submissions'] = $window;
+        if (count($window) >= $most) {
+            $this->session->data[$key] = $window;
             return false;
         }
 
         $window[] = $now;
-        $this->session->data['tackquote_submissions'] = $window;
+        $this->session->data[$key] = $window;
 
         return true;
     }

@@ -1240,13 +1240,16 @@ check('a long name in the quote list wraps, and is not cut', function () use ($r
 });
 
 check('one visitor cannot send quote requests without end, from either form', function () {
-    foreach (['quote', 'quoteList'] as $action) {
+    foreach (['quote' => [30, 'error_throttled_form'], 'quoteList' => [5, 'error_throttled']] as $action => [$most, $words]) {
         [$controller, $response] = makeStorefront(['email' => 'a@acme-example.com', 'product_id' => '7', 'quantity' => '1', 'items' => [['product_id' => '7', 'quantity' => '1']]]);
-        for ($i = 0; $i < 7; ++$i) {
+        for ($i = 0; $i < 32; ++$i) {
             $controller->$action();
         }
-        assertSame(5, count(RecordingApiClient::$calls), $action . ': five in ten minutes');
-        assertSame($controller->language->get('error_throttled'), json_decode($response->output, true)['error'] ?? null, $action . ': and it says so');
+        assertSame($most, count(RecordingApiClient::$calls), $action . ': so many in ten minutes');
+        assertSame($controller->language->get($words), json_decode($response->output, true)['error'] ?? null, $action . ': and it says so');
+        $other = $action === 'quote' ? 'quoteList' : 'quote';
+        $controller->$other();
+        assertSame($most + 1, count(RecordingApiClient::$calls), $other . ': counted on its own');
     }
 });
 

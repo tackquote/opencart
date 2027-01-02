@@ -791,7 +791,7 @@ class Order extends Controller
     private function orderAddresses(array $order): array
     {
         $out = [];
-        foreach (['payment' => 'billing', 'shipping' => 'shipping'] as $prefix => $key) {
+        foreach (['payment' => 'billing', 'shipping' => 'shipping_to'] as $prefix => $key) {
             $address = $order[$key];
             if ($address === null) {
                 continue;

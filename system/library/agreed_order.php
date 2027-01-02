@@ -78,7 +78,7 @@ class AgreedOrder
             'currency' => $currency,
             'comment' => self::text($data['note'] ?? '', 1000),
             'billing' => self::address($data['billingAddress'] ?? null),
-            'shipping' => self::address($data['shippingAddress'] ?? null),
+            'shipping_to' => self::address($data['shippingAddress'] ?? null),
             'lines' => [],
         ];
         foreach (self::AMOUNTS as $key) {

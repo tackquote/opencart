@@ -129,6 +129,35 @@ class OptionGrid
         return ['storeProductId' => (string) $productId] + ($option !== '' ? ['storeOption' => $option] : []);
     }
 
+    /**
+     * Send a quote request. A TackQuote that no longer takes the store ids (an older release put
+     * back within the hour support() is kept) answers 400 for the whole request: nothing was
+     * created, so it is sent once more without them, and they stay out until the next ping.
+     *
+     * @param array<string, mixed> $payload
+     *
+     * @return array|string as ApiClient::createQuoteRequest()
+     */
+    public function sendQuote(ApiClient $client, array $payload)
+    {
+        $result = $client->createQuoteRequest($payload);
+        $known = array_map(
+            static fn (array $line): array => array_diff_key($line, ['storeProductId' => 1, 'storeOption' => 1]),
+            $payload['lineItems']
+        );
+        if (!is_string($result) || ($client->lastFailure['status'] ?? 0) !== 400 || $known === $payload['lineItems']) {
+            return $result;
+        }
+        $cache = $this->registry->get('cache');
+        $key = 'tackquotes.gridsupport.' . $this->account();
+        $kept = is_object($cache) ? $cache->get($key) : null;
+        if (is_array($kept)) {
+            $cache->set($key, ['store_ids' => false] + $kept, self::TTL_OLD);
+        }
+
+        return $client->createQuoteRequest(array_replace($payload, ['lineItems' => $known]));
+    }
+
     /** @return array{supported: bool, needs_key: bool, store_ids: bool} */
     private function support(): array
     {

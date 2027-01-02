@@ -330,7 +330,7 @@ class Tackquotes extends Controller
         }
 
         $client = $this->apiClient($apiUrl, $apiKey);
-        $result = $client->createQuoteRequest($payload);
+        $result = $this->optionGrid()->sendQuote($client, $payload);
 
         if (is_string($result)) {
             // The call failed. Lane n10 G4: TackQuote's own message only for 400/422,

@@ -29,6 +29,7 @@ use Opencart\System\Engine\Controller;
 use Opencart\System\Library\Extension\Tack\AgreedOrder;
 use Opencart\System\Library\Extension\Tack\ApiGuard;
 use Opencart\System\Library\Extension\Tack\ChosenOptions;
+use Opencart\System\Library\Extension\Tack\GuardedAction;
 use Opencart\System\Library\Extension\Tack\OrderLedger;
 use Opencart\System\Library\Extension\Tack\QuoteOnly;
 use Opencart\System\Library\Extension\Tack\Words;
@@ -201,6 +202,14 @@ class Order extends Controller
      * `order.priced`, which places an accepted quote at its agreed prices.
      */
     public function add(): void
+    {
+        $this->quietly(
+            fn () => $this->placeAtStorePrices(),
+            'If it is under Sales, Orders, Missing Orders, delete it before you try again.'
+        );
+    }
+
+    private function placeAtStorePrices(): void
     {
         if (!$this->authorize()) {
             return;
@@ -381,10 +390,7 @@ class Order extends Controller
         // `index()`, 4.0.2.3 and 4.1.0.4). $notify = false only keeps out the
         // separate status-change email.
         $statusId = (int) $this->config->get('config_order_status_id');
-
-        if ($statusId > 0) {
-            $this->confirm($orderId, $statusId, $comment);
-        }
+        $warnings = $statusId > 0 ? $this->confirm($orderId, $statusId, $comment) : [];
 
         $statusQuery = $this->db->query(
             "SELECT `name` FROM `" . DB_PREFIX . "order_status`"
@@ -399,6 +405,7 @@ class Order extends Controller
             'total'         => number_format($subTotal * $rate, 4, '.', ''),
             'currency_code' => $currency['code'],
             'date_added'    => date('c'),
+            'warnings'      => $warnings,
             'comment'       => html_entity_decode($comment, ENT_COMPAT, 'UTF-8'),
             'products'      => array_map(static function (array $product) use ($rate): array {
                 return [
@@ -450,10 +457,17 @@ class Order extends Controller
      * 201 with the order (`options_missing` lists lines that are not complete: a required
      * option or a file is not on the order, or the quote does not say what was chosen;
      * `options_missing_names` names them, by line); 200 with the order already placed for this `reference`, so a
-     * request sent twice places one order (`cancelled` when the store has cancelled it since);
+     * request sent twice places one order (`cancelled` when the store has cancelled it since).
+     * An order that was started and not finished is finished under its own number. `warnings` has
+     * `confirmation_email_not_sent` when the order is placed and the store's email failed;
      * else `{ error, code, line }`.
      */
     public function priced(): void
+    {
+        $this->quietly(fn () => $this->placeAgreed(), 'Sending it again finishes the same order.');
+    }
+
+    private function placeAgreed(): void
     {
         if (!$this->authorize()) {
             return;
@@ -534,17 +548,12 @@ class Order extends Controller
 
             return;
         }
-        // An order that was never finished and is gone was cleared away to try again.
-        if ($existing !== null && $existing['status'] !== null) {
-            if ($existing['status'] <= 0 && !$existing['placed']) {
-                $this->refuse(409, 'Conflict', AgreedOrder::refuse(
-                    'order_incomplete',
-                    'Order ' . $existing['order_id'] . ' was started for this quote and not finished.'
-                    . ' Delete it under Sales, Orders, Missing Orders, then try again.'
-                ), $existing['order_id']);
-
-                return;
-            }
+        // Started and never finished: written again below, under its own number. One that is
+        // gone was cleared away in the store, and a new one is placed.
+        $halfId = $existing !== null && !$existing['placed'] && $existing['status'] !== null && $existing['status'] <= 0
+            ? $existing['order_id']
+            : 0;
+        if ($existing !== null && $existing['status'] !== null && $halfId === 0) {
             $ledger->keep($order['reference'], $existing['order_id'], true);
             // The first answer may never have arrived, and with it what the seller has to finish.
             $this->agreedProducts($order['lines'], $incomplete);
@@ -595,9 +604,7 @@ class Order extends Controller
         $addresses = $this->orderAddresses($order);
 
         $this->load->model('checkout/order');
-        $ledger->start($order['reference']);
-
-        $orderId = (int) $this->model_checkout_order->addOrder($addresses + $this->buildOrderData(
+        $data = $addresses + $this->buildOrderData(
             $order['email'],
             [
                 'firstname' => $order['firstname'] !== '' ? $order['firstname'] : 'Guest',
@@ -609,7 +616,17 @@ class Order extends Controller
             $money['total'],
             $totals,
             $order['reference']
-        ));
+        );
+
+        if ($halfId > 0) {
+            // Its lines and amounts may be missing too. Core's own edit writes them all again and
+            // keeps the number (4.0.2.3 and 4.1.0.4 catalog/model/checkout/order.php).
+            $orderId = $halfId;
+            $this->model_checkout_order->editOrder($orderId, $data);
+        } else {
+            $ledger->start($order['reference']);
+            $orderId = (int) $this->model_checkout_order->addOrder($data);
+        }
 
         if ($orderId <= 0) {
             $this->fail(500, 'Internal Server Error', 'order_not_created', 'OpenCart did not return an order id.');
@@ -619,9 +636,9 @@ class Order extends Controller
 
         $ledger->keep($order['reference'], $orderId, false);
         // OpenCart emails the buyer its order confirmation here (see add()).
-        $this->confirm($orderId, $statusId, $order['comment']);
+        $warnings = $this->confirm($orderId, $statusId, $order['comment']);
         $ledger->keep($order['reference'], $orderId, true);
-        $this->answerPriced(201, 'Created', $orderId, false, $incomplete);
+        $this->answerPriced(201, 'Created', $orderId, false, $incomplete, $warnings);
     }
 
     /**
@@ -800,9 +817,16 @@ class Order extends Controller
      * The order as this store now holds it, read back, so the total is the store's own.
      *
      * @param array<int, array<int, string>> $incomplete line => the options not on the order
+     * @param array<int, string>             $warnings   confirm()
      */
-    private function answerPriced(int $status, string $reason, int $orderId, bool $replayed, array $incomplete = []): void
-    {
+    private function answerPriced(
+        int $status,
+        string $reason,
+        int $orderId,
+        bool $replayed,
+        array $incomplete = [],
+        array $warnings = []
+    ): void {
         $query = $this->db->query(
             "SELECT `o`.`total`, `o`.`order_status_id`, `o`.`currency_code`, `o`.`currency_value`, `c`.`decimal_place`,"
             . " `os`.`name` AS `order_status`"
@@ -826,6 +850,7 @@ class Order extends Controller
             'options_missing' => array_keys($incomplete),
             'options_missing_names' => (object) $incomplete,
             'cancelled'       => $this->isCancelled((int) ($row['order_status_id'] ?? 0)),
+            'warnings'        => $warnings,
         ]);
     }
 
@@ -1084,13 +1109,61 @@ class Order extends Controller
     /**
      * Give the order its first status, which sends OpenCart's order email (see add()), with
      * our words about the payment instead of core's (event/quote.php `orderMail()`).
+     *
+     * The order gets its status whatever the store's event handlers do, the email first of all.
+     *
+     * @return array<int, string> `confirmation_email_not_sent` when that email failed
      */
-    private function confirm(int $orderId, int $statusId, string $comment): void
+    private function confirm(int $orderId, int $statusId, string $comment): array
     {
+        $warnings = [];
+        $failed = function (string $handler, \Throwable $e) use ($orderId, &$warnings): void {
+            $this->log->write('TackQuote: ' . $handler . ' failed for order ' . $orderId . ': ' . $e->getMessage());
+            if (GuardedAction::isOrderEmail($handler)) {
+                $warnings = ['confirmation_email_not_sent'];
+            }
+        };
+        $this->load->model('setting/event');
+        foreach ($this->model_setting_event->getEvents() as $event) {
+            if (strpos((string) $event['trigger'], 'catalog/') === 0 && GuardedAction::isForOrder(substr($event['trigger'], 8))) {
+                $this->event->unregister(substr($event['trigger'], 8), (string) $event['action']);
+                $this->event->register(substr($event['trigger'], 8), new GuardedAction((string) $event['action'], $failed), (int) $event['sort_order']);
+            }
+        }
         foreach (['order_add', 'order_invoice'] as $view) {
             $this->event->register('view/mail/' . $view . '/before', new Action('extension/tack/event/quote.orderMail'));
         }
         $this->model_checkout_order->addHistory($orderId, $statusId, $comment, false);
+
+        return $warnings;
+    }
+
+    /**
+     * Place an order and answer in JSON, whatever happens. OpenCart prints an error with the
+     * server's paths, and a PHP warning in the middle of the answer, with HTTP 200.
+     *
+     * @param callable(): void $place
+     * @param string           $next  what to do when it stopped
+     */
+    private function quietly(callable $place, string $next): void
+    {
+        $level = ob_get_level();
+        ob_start();
+        try {
+            $place();
+        } catch (\Throwable $e) {
+            $this->log->write('TackQuote: an order was not finished: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+            $this->fail(
+                500,
+                'Internal Server Error',
+                'order_not_finished',
+                'OpenCart could not finish this order. The reason is in its error log. ' . $next
+            );
+        } finally {
+            while (ob_get_level() > $level) {
+                ob_end_clean();
+            }
+        }
     }
 
     /** @return array{firstname: string, lastname: string} */

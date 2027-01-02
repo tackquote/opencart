@@ -85,6 +85,11 @@ class OrderLedger
      * The order of this reference: null when none was started; else its id, its status
      * (null when the order is not in the store any more) and whether it was finished.
      *
+     * A database can give a deleted order's id to a shopper's checkout, and OpenCart keeps every
+     * checkout that was not finished as an order without a status. So the id alone is not enough:
+     * the order has our reference, or, after an edit has dropped that, it has a status and was
+     * made in the minutes this table says (an edit leaves `date_added` alone).
+     *
      * @return array{order_id: int, status: int|null, placed: bool}|null
      */
     public function find(string $reference): ?array
@@ -93,7 +98,8 @@ class OrderLedger
         $query = $this->db->query(
             "SELECT `t`.`order_id`, `t`.`placed`, `o`.`order_status_id` AS `status`"
             . " FROM `" . DB_PREFIX . self::TABLE . "` `t`"
-            . " LEFT JOIN `" . DB_PREFIX . "order` `o` ON (`o`.`order_id` = `t`.`order_id`)"
+            . " LEFT JOIN `" . DB_PREFIX . "order` `o` ON (`o`.`order_id` = `t`.`order_id` AND (`o`.`tracking` = '" . $reference . "'"
+            . " OR (`o`.`order_status_id` > 0 AND ABS(TIMESTAMPDIFF(SECOND, `t`.`date_added`, `o`.`date_added`)) <= 600)))"
             . " WHERE `t`.`reference` = '" . $reference . "'"
         );
         $row = $query->row;

@@ -49,6 +49,7 @@ require $root . '/catalog/controller/api/product.php';
 require $root . '/system/library/agreed_order.php';
 require $root . '/system/library/order_ledger.php';
 require $root . '/system/library/chosen_options.php';
+require $root . '/system/library/guarded_action.php';
 require $root . '/catalog/controller/api/order.php';
 require $root . '/system/library/quote_only.php';
 require $root . '/system/library/quote_currency.php';
@@ -1230,6 +1231,23 @@ check('quoteList() sends what the shopper typed, without silently reshaping it',
     assertSame('Grace', $payload['firstName'] ?? null, 'surrounding whitespace is trimmed');
     assertSame($long, $payload['lastName'] ?? null,
         'the value must go out intact; the API decides whether to accept it');
+});
+
+check('a long name in the quote list wraps, and is not cut', function () use ($root) {
+    $css = (string) file_get_contents($root . '/catalog/view/stylesheet/tack/quote.css');
+    assertSame(1, preg_match('/\.tackquote-item__name \{([^}]*)\}/', $css, $m), 'the rule');
+    assertTrue(strpos($m[1], 'overflow-wrap: anywhere') !== false && preg_match('/nowrap|ellipsis|hidden/', $m[1]) === 0, $m[1]);
+});
+
+check('one visitor cannot send quote requests without end, from either form', function () {
+    foreach (['quote', 'quoteList'] as $action) {
+        [$controller, $response] = makeStorefront(['email' => 'a@acme-example.com', 'product_id' => '7', 'quantity' => '1', 'items' => [['product_id' => '7', 'quantity' => '1']]]);
+        for ($i = 0; $i < 7; ++$i) {
+            $controller->$action();
+        }
+        assertSame(5, count(RecordingApiClient::$calls), $action . ': five in ten minutes');
+        assertSame($controller->language->get('error_throttled'), json_decode($response->output, true)['error'] ?? null, $action . ': and it says so');
+    }
 });
 
 check('the single-product modal still submits with no identity fields at all', function () {

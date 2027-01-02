@@ -64,6 +64,14 @@ class PricedDb
     public string $mailView = 'order_add';
     /** @var array<int, array<string, string>> the order emails core would send */
     public array $mails = [];
+    /** @var array<int, array<string, string>> the store's `event` table */
+    public array $events = [];
+    /** @var string[] what was written to the store's error log */
+    public array $log = [];
+    /** Throws on the status, as a database that went away. */
+    public bool $stops = false;
+    public int $edits = 0;
+    public int $now = 1000000;
     /** @var array<string, array{value: string, decimal_place: string}> */
     public array $currencies = [
         'USD' => ['value' => '1.00000000', 'decimal_place' => '2'],
@@ -90,15 +98,21 @@ class PricedDb
         if (strpos($sql, 'CREATE TABLE IF NOT EXISTS `oc_tackquote_order`') === 0) {
             $this->ledger ??= [];
         } elseif (preg_match("/^REPLACE INTO `oc_tackquote_order` SET `reference` = '(\w+)'/", $sql, $m) === 1) {
-            $this->ledger[$m[1]] = ['order_id' => 0, 'placed' => 0];
+            $this->ledger[$m[1]] = ['order_id' => 0, 'placed' => 0, 'date_added' => $this->now];
         } elseif (preg_match("/^UPDATE `oc_tackquote_order` SET `order_id` = '(\d+)', `placed` = '(\d)' WHERE `reference` = '(\w+)'/", $sql, $m) === 1) {
             if (isset($this->ledger[$m[3]])) {
-                $this->ledger[$m[3]] = ['order_id' => (int) $m[1], 'placed' => (int) $m[2]];
+                $this->ledger[$m[3]] = ['order_id' => (int) $m[1], 'placed' => (int) $m[2]] + $this->ledger[$m[3]];
             }
         } elseif (preg_match("/FROM `oc_tackquote_order` .*`t`.`reference` = '(\w+)'/", $sql, $m) === 1) {
             if (isset($this->ledger[$m[1]])) {
                 $kept = $this->ledger[$m[1]];
-                $rows = [$kept + ['status' => $this->orders[$kept['order_id']]['order_status_id'] ?? null]];
+                $order = $this->orders[$kept['order_id']] ?? null;
+                // The statement's own conditions on the joined order.
+                $joined = $order !== null && (strpos($sql, "`o`.`tracking` = '") === false
+                    || $order['tracking'] === $m[1]
+                    || (strpos($sql, '`o`.`order_status_id` > 0 AND ABS(TIMESTAMPDIFF(SECOND, `t`.`date_added`, `o`.`date_added`)) <= 600') !== false
+                        && $order['order_status_id'] > 0 && abs($kept['date_added'] - $order['date_added']) <= 600));
+                $rows = [$kept + ['status' => $joined ? $order['order_status_id'] : null]];
             }
         } elseif (preg_match("/^SELECT `name` FROM `oc_order_status` WHERE `order_status_id` = '(\d+)'/", $sql, $m) === 1) {
             $rows = [['name' => [1 => 'Pending', 7 => 'Canceled', 9 => 'Canceled Reversal'][(int) $m[1]] ?? '']];
@@ -172,12 +186,31 @@ class PricedOrderModel
             }
         }
         $id = 100 + count($this->db->orders);
-        $this->db->orders[$id] = $data + ['order_status_id' => 0];
+        $this->db->orders[$id] = $data + ['order_status_id' => 0, 'date_added' => $this->db->now];
 
         return $id;
     }
 
+    public function editOrder(int $orderId, array $data): void
+    {
+        ++$this->db->edits;
+        $this->db->orders[$orderId] = $data + $this->db->orders[$orderId];
+    }
+
+    /** As core's model proxy does: the events first, and what they throw is not caught. */
     public function addHistory(int $orderId, int $statusId, string $comment = '', bool $notify = false): void
+    {
+        $route = 'checkout/order.addHistory';
+        $args = [$orderId, $statusId, $comment, $notify];
+        $this->registry->get('event')->trigger('model/checkout/order.addHistory/before', [&$route, &$args]);
+        if ($this->db->stops) {
+            throw new RuntimeException('Error: server has gone away in /srv/www/store/system/library/db.php');
+        }
+        $this->setStatus($orderId, $statusId);
+        $this->registry->get('event')->trigger('model/checkout/order.addHistory/after', [&$route, &$args]);
+    }
+
+    private function setStatus(int $orderId, int $statusId): void
     {
         $this->db->orders[$orderId]['order_status_id'] = $statusId;
         // core's mail/order: the view's before event gets the route and the data by reference.
@@ -228,7 +261,25 @@ class PricedEvents
 
     public function register(string $trigger, \Opencart\System\Engine\Action $action, int $priority = 0): void
     {
-        $this->registered[] = [$trigger, $action->route];
+        $this->registered[] = [$trigger, $action->route, $action];
+    }
+
+    public function unregister(string $trigger, string $route): void
+    {
+        $this->registered = array_filter($this->registered, static fn (array $row): bool => $row[0] !== $trigger || $row[2]->getId() !== $route);
+    }
+
+    public function trigger(string $event, array $args): void
+    {
+        foreach ($this->registered as [$trigger, , $action]) {
+            if (fnmatch($trigger, $event)) {
+                $action->execute($this->registry, $args);
+            }
+        }
+    }
+
+    public function __construct(private Registry $registry)
+    {
     }
 }
 
@@ -266,7 +317,31 @@ function pricedCall(PricedDb $db, array $body, string $action = 'priced', string
     $registry->set('db', $db);
     $registry->set('load', new PricedLoader($registry));
     $registry->set('model_checkout_order', new PricedOrderModel($db, $registry));
-    $registry->set('event', new PricedEvents());
+    $events = new PricedEvents($registry);
+    foreach ($db->events as $row) {
+        $events->register(substr($row['trigger'], strlen('catalog/')), new \Opencart\System\Engine\Action($row['action']), (int) $row['sort_order']);
+    }
+    $registry->set('event', $events);
+    $registry->set('model_setting_event', new class($db->events) {
+        public function __construct(private array $rows)
+        {
+        }
+
+        public function getEvents(): array
+        {
+            return $this->rows;
+        }
+    });
+    $registry->set('log', new class($db) {
+        public function __construct(private PricedDb $db)
+        {
+        }
+
+        public function write(string $message): void
+        {
+            $this->db->log[] = $message;
+        }
+    });
     $registry->set('language', new \Tack\Test\Language());
     $registry->set('model_localisation_country', new PricedPlaces());
     $registry->set('model_localisation_zone', new PricedPlaces());
@@ -277,7 +352,9 @@ function pricedCall(PricedDb $db, array $body, string $action = 'priced', string
         'config_void_status_id' => 16,
     ]));
     PricedApi::$body = (string) json_encode($body);
+    ob_start();
     (new PricedApi($registry))->{$action}();
+    assertSame('', ob_get_clean(), 'nothing is printed beside the answer');
     preg_match('/ (\d{3}) /', $response->headers[0], $m);
 
     return [(int) $m[1], (array) json_decode($response->output, true)];
@@ -381,15 +458,87 @@ check('a retry while the first still runs writes nothing', function () {
     assertSame([], $db->orders, 'nothing written');
 });
 
-check('an order left unfinished is named, never doubled', function () {
+check('an order left unfinished is finished, under its own number', function () {
     $db = new PricedDb();
-    $db->orders[100] = ['tracking' => 'tqo_0123456789abcdef01234567', 'order_status_id' => 0];
+    $db->orders[100] = ['tracking' => 'tqo_0123456789abcdef01234567', 'order_status_id' => 0, 'products' => []];
     $db->ledger = ['tqo_0123456789abcdef01234567' => ['order_id' => 100, 'placed' => 0]];
     [$status, $json] = pricedCall($db, pricedQuote());
-    assertSame([409, 'order_incomplete', 100], [$status, $json['code'], $json['order_id']], 'refused');
-    assertSame(1, count($db->orders), 'nothing written');
-    unset($db->orders[100]);
-    assertSame(201, pricedCall($db, pricedQuote())[0], 'cleared away under Missing Orders, then placed');
+    assertSame([201, 100, false, '218.44'], [$status, $json['order_id'], $json['replayed'], $json['total']], 'the same order');
+    assertSame([1, 1, 2], [count($db->orders), $db->orders[100]['order_status_id'], count($db->orders[100]['products'])], 'one order, with all lines');
+    assertSame(1, count($db->mails), 'and its email');
+    [$status, $json] = pricedCall($db, pricedQuote());
+    assertSame([200, true, 1], [$status, $json['replayed'], $db->edits], 'then it is a repeat');
+});
+
+/** The events OpenCart installs for a new order, and one of another extension after it. */
+const ORDER_EVENTS = [
+    ['trigger' => 'catalog/model/checkout/order.addHistory/before', 'action' => 'event/activity.addHistory', 'sort_order' => '1'],
+    ['trigger' => 'catalog/model/checkout/order.addHistory/before', 'action' => 'mail/order', 'sort_order' => '1'],
+    ['trigger' => 'catalog/model/checkout/order.addHistory/before', 'action' => 'mail/order.alert', 'sort_order' => '1'],
+    ['trigger' => 'catalog/model/checkout/*/after', 'action' => 'extension/other/event/erp', 'sort_order' => '1'],
+    ['trigger' => 'catalog/model/account/customer.addCustomer/after', 'action' => 'mail/register', 'sort_order' => '1'],
+];
+
+/**
+ * @param string[] $failing the handlers that print a PHP warning and throw
+ *
+ * @return array{0: int, 1: array<string, mixed>, 2: PricedDb, 3: array<string, int>} with the handlers that ran
+ */
+function pricedWithFailing(array $failing): array
+{
+    $db = new PricedDb();
+    $db->events = ORDER_EVENTS;
+    $ran = [];
+    foreach (ORDER_EVENTS as ['action' => $action]) {
+        \Opencart\System\Engine\Action::$does[$action] = function () use ($action, $failing, &$ran): void {
+            $ran[$action] = ($ran[$action] ?? 0) + 1;
+            if (in_array($action, $failing, true)) {
+                echo '<b>Warning</b>: fsockopen() in <b>/srv/www/store/system/library/mail/smtp.php</b>';
+                throw new Exception('Error: Username not accepted from server!');
+            }
+        };
+    }
+    try {
+        [$status, $json] = pricedCall($db, pricedQuote());
+    } finally {
+        \Opencart\System\Engine\Action::$does = [];
+    }
+
+    return [$status, $json, $db, $ran];
+}
+
+check('an order is placed when its email fails, and the answer says so', function () {
+    [$status, $json, $db, $ran] = pricedWithFailing(['mail/order', 'mail/order.alert']);
+    assertSame([201, 100, ['confirmation_email_not_sent']], [$status, $json['order_id'] ?? null, $json['warnings'] ?? null], 'placed');
+    assertSame(1, $db->orders[100]['order_status_id'], 'not under Missing Orders');
+    assertSame([100, 1], [$db->ledger['tqo_0123456789abcdef01234567']['order_id'], $db->ledger['tqo_0123456789abcdef01234567']['placed']], 'and known as placed');
+    assertSame(
+        ['event/activity.addHistory' => 1, 'mail/order' => 1, 'mail/order.alert' => 1, 'extension/other/event/erp' => 1],
+        $ran,
+        'every handler of the order ran once'
+    );
+    assertSame(2, count($db->log), 'the reasons are in the store\'s log');
+    [$status, $json] = pricedCall($db, pricedQuote());
+    assertSame([200, 100, []], [$status, $json['order_id'], $json['warnings']], 'a repeat is that order');
+});
+
+check('only the buyer\'s email is a warning', function () {
+    foreach (['', 'mail/order.alert', 'extension/other/event/erp', 'event/activity.addHistory'] as $action) {
+        [$status, $json, $db] = pricedWithFailing([$action]);
+        assertSame([201, [], 1], [$status, $json['warnings'], $db->orders[100]['order_status_id']], $action);
+    }
+});
+
+check('an order that stopped is answered without paths, and the next request finishes it', function () {
+    $db = new PricedDb();
+    $db->stops = true;
+    [$status, $json] = pricedCall($db, pricedQuote());
+    assertSame([500, 'order_not_finished'], [$status, $json['code'] ?? null], 'JSON');
+    assertTrue(strpos((string) json_encode($json), 'srv') === false, 'no path');
+    assertTrue(strpos($db->log[0], 'gone away') !== false, 'the reason is in the log');
+    $db->stops = false;
+    [$status, $json] = pricedCall($db, pricedQuote());
+    assertSame([201, 100, 1], [$status, $json['order_id'] ?? null, count($db->orders)], 'the same order');
 });
 
 check('an edit in OpenCart does not make a retry place a second order', function () {
@@ -409,6 +558,26 @@ check('an order deleted in the store is said, not placed again', function () {
     [$status, $json] = pricedCall($db, pricedQuote());
     assertSame([409, 'order_deleted', 100], [$status, $json['code'] ?? null, $json['order_id'] ?? null], 'refused');
     assertSame([], $db->orders, 'nothing written');
+});
+
+check('an id the store has given to somebody else\'s order is never ours', function () {
+    $shopper = static fn (int $status): array => ['tracking' => '', 'order_status_id' => $status, 'date_added' => 1005000, 'products' => ['theirs']];
+    foreach ([0, 1] as $status) {
+        // Ours was placed, and deleted in the store.
+        $db = new PricedDb();
+        pricedCall($db, pricedQuote());
+        $db->orders[100] = $shopper($status);
+        [$code, $json] = pricedCall($db, pricedQuote());
+        assertSame([409, 'order_deleted'], [$code, $json['code'] ?? null], 'placed: deleted in the store');
+        assertSame([$shopper($status), 0], [$db->orders[100], $db->edits], 'and theirs is left alone');
+        // Ours was started only.
+        $db = new PricedDb();
+        $db->orders[100] = $shopper($status);
+        $db->ledger = ['tqo_0123456789abcdef01234567' => ['order_id' => 100, 'placed' => 0, 'date_added' => 1000000]];
+        [$code, $json] = pricedCall($db, pricedQuote());
+        assertSame([201, 101], [$code, $json['order_id'] ?? null], 'started: an order of its own');
+        assertSame([$shopper($status), 0], [$db->orders[100], $db->edits], 'and theirs is left alone');
+    }
 });
 
 check('an order that stopped before its number was kept is found', function () {

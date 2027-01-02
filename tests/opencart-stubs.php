@@ -39,8 +39,21 @@ class Registry
 /** Core's Action as far as an event needs it: which controller and method it runs. */
 class Action
 {
+    /** @var array<string, callable> what a route does when an event runs it; else nothing */
+    public static array $does = [];
+
     public function __construct(public string $route)
     {
+    }
+
+    public function getId(): string
+    {
+        return $this->route;
+    }
+
+    public function execute(Registry $registry, array &$args = [])
+    {
+        return isset(self::$does[$this->route]) ? (self::$does[$this->route])(...$args) : null;
     }
 }
 

@@ -427,7 +427,9 @@ class OptionGrid
                 'name' => self::plain(($product['name'] ?? '') . ' (' . $combination['name'] . ')', 500),
                 'quantity' => $quantity,
                 'unitPrice' => $currency->price($price),
-            ] + $this->storeIds((int) $product['product_id'], (string) $id);
+                // Only select and radio choices can be named for the order of the quote. With a
+                // text, a file or ticked boxes a person must place it, so the line names nothing.
+            ] + (self::isId((string) $id) ? $this->storeIds((int) $product['product_id'], (string) $id) : []);
         }
 
         return $out;

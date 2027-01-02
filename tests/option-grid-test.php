@@ -31,6 +31,7 @@
  *   G15 countAsk(): always yes, or layout(): forget the old one -> "a robot walking through products".
  *   G16 choose(): let a required option pass, keep an unknown value, forget a price, or send a
  *       file's code; quoteList()/quote(): do not ask choose() -> "the product page's own button".
+ *   G20 quoteLines(): drop isId() -> "a line with a ticked box or a text names nothing".
  *   G12 describe(): keep a price TackQuote sent -> "TackQuote's price never shows".
  */
 
@@ -753,6 +754,26 @@ check('a grid line names its product and options in the store, only when TackQuo
     // An older TackQuote refuses the whole request for a field it does not know.
     assertSame([], $named(['option_grid']), 'an older TackQuote');
     assertSame([], $named(null), 'no answer');
+});
+
+check('a line with a ticked box or a text names nothing in the store, a select or radio choice does', function () {
+    $registry = gridWorld();
+    $registry->get('model_catalog_product')->options = [
+        gridOption(5, 'Size', [gridValue(51, 'M')]),
+        ['required' => '0'] + gridOption(3, 'Extras', [gridValue(31, 'Bag')], 'checkbox'),
+        ['required' => '0'] + gridOption(4, 'Engraving', [], 'text'),
+    ];
+    GridTestClient::$capabilities = ['option_grid', 'store_line_ids'];
+    $grid = new OptionGrid($registry, new GridTestClient('https://api.tackquote.com/v1', 'sk_live_grid'));
+    $named = static function (array $chosen) use ($grid): array {
+        $product = $grid->product(42);
+        $line = $grid->quoteLines($product, [$grid->choose($product, (string) json_encode((object) $chosen))['id'] => 1])[0];
+
+        return array_intersect_key($line, ['storeProductId' => 1, 'storeOption' => 1]);
+    };
+    assertSame(['storeProductId' => '42', 'storeOption' => '5:51'], $named(['5' => '51']), 'the order can place it');
+    assertSame([], $named(['5' => '51', '3' => ['31']]), 'a ticked box');
+    assertSame([], $named(['5' => '51', '4' => 'AB']), 'a text');
 });
 
 check('an option that is gone is said, and nothing is sent', function () {

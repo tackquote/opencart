@@ -36,6 +36,25 @@ use Opencart\System\Library\Extension\Tack\Words;
 class Quote extends Controller
 {
     /**
+     * `view/mail/order_add/before` (4.1) and `view/mail/order_invoice/before` (4.0.2.3),
+     * registered by api/order.php for the one order it places, never for a shopper's own.
+     *
+     * OpenCart's order email opens with "will be processed once payment has been confirmed".
+     * No payment was chosen here: the quote says how it is paid.
+     *
+     * @param string $route
+     * @param array  $data  The view data of the email.
+     */
+    public function orderMail(string &$route, array &$data): void
+    {
+        $greeting = Words::own($this->registry, 'extension/tack/module/tackquotes', 'text_order_greeting');
+
+        if ($greeting !== '') {
+            $data['text_greeting'] = $greeting;
+        }
+    }
+
+    /**
      * `catalog/view/product/product/after`
      *
      * Injects the Add to Quote / Request a Quote controls immediately after the Add to Cart

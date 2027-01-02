@@ -24,10 +24,12 @@
 
 namespace Opencart\Catalog\Controller\Extension\Tack\Api;
 
+use Opencart\System\Engine\Action;
 use Opencart\System\Engine\Controller;
 use Opencart\System\Library\Extension\Tack\AgreedOrder;
 use Opencart\System\Library\Extension\Tack\ApiGuard;
 use Opencart\System\Library\Extension\Tack\OrderLedger;
+use Opencart\System\Library\Extension\Tack\Words;
 
 class Order extends Controller
 {
@@ -353,7 +355,7 @@ class Order extends Controller
         $statusId = (int) $this->config->get('config_order_status_id');
 
         if ($statusId > 0) {
-            $this->model_checkout_order->addHistory($orderId, $statusId, $comment, false);
+            $this->confirm($orderId, $statusId, $comment);
         }
 
         $statusQuery = $this->db->query(
@@ -585,7 +587,7 @@ class Order extends Controller
 
         $ledger->keep($order['reference'], $orderId, false);
         // OpenCart emails the buyer its order confirmation here (see add()).
-        $this->model_checkout_order->addHistory($orderId, $statusId, $order['comment'], false);
+        $this->confirm($orderId, $statusId, $order['comment']);
         $ledger->keep($order['reference'], $orderId, true);
         $this->answerPriced(201, 'Created', $orderId, false, array_values($incomplete));
     }
@@ -940,7 +942,12 @@ class Order extends Controller
             'payment_zone_id'         => 0,
             'payment_address_format'  => '',
             'payment_custom_field'    => [],
-            'payment_method'          => [],
+            // Core's email, order pages and invoice print the name. No payment extension has
+            // this code, so none is asked about the order.
+            'payment_method'          => [
+                'name' => Words::own($this->registry, 'extension/tack/module/tackquotes', 'text_order_payment') ?: 'TackQuote',
+                'code' => 'tackquote.agreed',
+            ],
             'shipping_address_id'     => 0,
             'shipping_firstname'      => $name['firstname'],
             'shipping_lastname'       => $name['lastname'],
@@ -993,6 +1000,18 @@ class Order extends Controller
             'value'      => $value,
             'sort_order' => $sortOrder,
         ];
+    }
+
+    /**
+     * Give the order its first status, which sends OpenCart's order email (see add()), with
+     * our words about the payment instead of core's (event/quote.php `orderMail()`).
+     */
+    private function confirm(int $orderId, int $statusId, string $comment): void
+    {
+        foreach (['order_add', 'order_invoice'] as $view) {
+            $this->event->register('view/mail/' . $view . '/before', new Action('extension/tack/event/quote.orderMail'));
+        }
+        $this->model_checkout_order->addHistory($orderId, $statusId, $comment, false);
     }
 
     /** @return array{firstname: string, lastname: string} */

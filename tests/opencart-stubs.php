@@ -36,6 +36,14 @@ class Registry
     }
 }
 
+/** Core's Action as far as an event needs it: which controller and method it runs. */
+class Action
+{
+    public function __construct(public string $route)
+    {
+    }
+}
+
 class Controller
 {
     protected Registry $registry;

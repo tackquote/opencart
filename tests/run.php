@@ -1104,6 +1104,16 @@ check('a line in a second currency names its product by storeProductId, once Tac
     RecordingApiClient::$capabilities = null;
 });
 
+check('a TackQuote that no longer takes the store ids gets the request once more without them', function () {
+    RecordingApiClient::$capabilities = ['store_line_ids'];
+    RecordingApiClient::$fail = [400, '', 'property storeProductId should not exist'];
+    [$controller] = makeStorefront(['email' => 'anon@acme-example.com', 'items' => [['product_id' => '7', 'quantity' => '2']]]);
+    $controller->session->data['currency'] = 'USD';
+    $controller->quoteList();
+    RecordingApiClient::$capabilities = RecordingApiClient::$fail = null;
+    assertSame(['7', null], array_map(static fn (array $call) => $call['lineItems'][0]['storeProductId'] ?? null, RecordingApiClient::$calls), 'both requests');
+});
+
 check('quoteList() OMITS an identity field the shopper left blank', function () {
     [$controller] = makeStorefront([
         'email' => 'anon@acme-example.com',

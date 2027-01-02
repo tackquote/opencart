@@ -32,9 +32,13 @@
  *   P18 placePriced(): drop `$addresses +` -> "ready to ship".
  *   P19 isCancelled(): return false -> "says when the store has cancelled".
  *   P20 agreedProducts(): drop the option_twice refusal -> "one option with two values".
+ *   P21 confirm(): drop the register() -> "the order email".
+ *   P22 Words::own(): always load English -> "a store in another language".
+ *   P23 buildOrderData(): no payment_method -> "the order email".
  */
 
 use Opencart\Catalog\Controller\Extension\Tack\Api\Order as OrderApi;
+use Opencart\Catalog\Controller\Extension\Tack\Event\Quote as OrderMailEvent;
 use Opencart\System\Engine\Registry;
 use Opencart\System\Library\Extension\Tack\AgreedOrder;
 use Tack\Test\Config;
@@ -53,6 +57,9 @@ class PricedDb
     /** PostgreSQL: no GET_LOCK() and not this CREATE TABLE. */
     public bool $postgres = false;
     public string $optionType = 'select';
+    public string $mailView = 'order_add';
+    /** @var array<int, array<string, string>> the order emails core would send */
+    public array $mails = [];
     /** @var array<string, array{value: string, decimal_place: string}> */
     public array $currencies = [
         'USD' => ['value' => '1.00000000', 'decimal_place' => '2'],
@@ -134,7 +141,7 @@ class PricedDb
 /** Core's `checkout/order`, as far as this route uses it. */
 class PricedOrderModel
 {
-    public function __construct(private PricedDb $db)
+    public function __construct(private PricedDb $db, private ?Registry $registry = null)
     {
     }
 
@@ -155,6 +162,20 @@ class PricedOrderModel
     public function addHistory(int $orderId, int $statusId, string $comment = '', bool $notify = false): void
     {
         $this->db->orders[$orderId]['order_status_id'] = $statusId;
+        // core's mail/order: the view's before event gets the route and the data by reference.
+        $route = 'mail/' . $this->db->mailView;
+        $data = [
+            'text_greeting' => 'will be processed once payment has been confirmed.',
+            'payment_method' => $this->db->orders[$orderId]['payment_method']['name'],
+        ];
+        foreach ($this->registry->get('event')->registered as [$trigger, $action]) {
+            if ($trigger === 'view/' . $route . '/before' && $action === 'extension/tack/event/quote.orderMail') {
+                $code = $output = '';
+                $args = [&$route, &$data, &$code, &$output];
+                (new OrderMailEvent($this->registry))->orderMail(...$args);
+            }
+        }
+        $this->db->mails[] = $data;
     }
 }
 
@@ -182,8 +203,33 @@ class PricedPlaces
     }
 }
 
+class PricedEvents
+{
+    /** @var array<int, array{0: string, 1: string}> */
+    public array $registered = [];
+
+    public function register(string $trigger, \Opencart\System\Engine\Action $action, int $priority = 0): void
+    {
+        $this->registered[] = [$trigger, $action->route];
+    }
+}
+
 class PricedLoader
 {
+    public function __construct(private Registry $registry)
+    {
+    }
+
+    /** As core: a language this extension does not ship loads nothing and says nothing. */
+    public function language(string $route, string $prefix = '', string $code = ''): void
+    {
+        $file = __DIR__ . '/../catalog/language/' . ($code ?: $this->registry->get('config')->get('config_language'))
+            . '/' . substr($route, strlen('extension/tack/')) . '.php';
+        if (is_file($file)) {
+            $this->registry->get('language')->load($file);
+        }
+    }
+
     public function model(string $route): void
     {
     }
@@ -200,8 +246,10 @@ function pricedCall(PricedDb $db, array $body, string $action = 'priced', string
     $registry->set('request', $request);
     $registry->set('response', $response);
     $registry->set('db', $db);
-    $registry->set('load', new PricedLoader());
-    $registry->set('model_checkout_order', new PricedOrderModel($db));
+    $registry->set('load', new PricedLoader($registry));
+    $registry->set('model_checkout_order', new PricedOrderModel($db, $registry));
+    $registry->set('event', new PricedEvents());
+    $registry->set('language', new \Tack\Test\Language());
     $registry->set('model_localisation_country', new PricedPlaces());
     $registry->set('model_localisation_zone', new PricedPlaces());
     $registry->set('config', new Config($config + [
@@ -261,6 +309,32 @@ check('the order carries the agreed prices, the option and every amount of the q
         'the rows'
     );
     assertSame(1, $order['order_status_id'], 'out of "Missing orders"');
+});
+
+check('the order email does not ask for a payment, in 4.1 and in 4.0', function () {
+    foreach (['order_add', 'order_invoice'] as $view) {
+        $db = new PricedDb();
+        $db->mailView = $view;
+        pricedCall($db, pricedQuote());
+        assertSame([[
+            'text_greeting' => 'Thank you for your order. It was placed from the quote you accepted. Payment is as agreed on that quote.',
+            'payment_method' => 'As agreed on the quote',
+        ]], $db->mails, $view);
+        // Core's admin reads both (admin/controller/sale/order.php of 4.1.0.4).
+        assertSame('tackquote.agreed', $db->orders[100]['payment_method']['code'] ?? null, 'code');
+    }
+});
+
+check('a store in another language keeps its own sentence, never ours in English', function () {
+    $db = new PricedDb();
+    pricedCall($db, pricedQuote(), config: ['config_language' => 'de-de']);
+    assertSame([[
+        'text_greeting' => 'will be processed once payment has been confirmed.',
+        'payment_method' => 'TackQuote',
+    ]], $db->mails, 'German');
+    $db = new PricedDb();
+    pricedCall($db, pricedQuote(), config: ['config_language' => 'en-us']);
+    assertSame('As agreed on the quote', $db->mails[0]['payment_method'], 'another English');
 });
 
 check('nobody without the token can place an order', function () {

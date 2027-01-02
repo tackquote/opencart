@@ -52,6 +52,10 @@ $_['error_not_configured'] = 'TackQuote is not configured on this store yet.';
 $_['error_unavailable']    = 'We could not send your quote request right now. Please try again later or contact the store.';
 $_['text_registration']    = 'Details the store asks for';
 
+// An order TackQuote places for an accepted quote, in the store's email and order pages.
+$_['text_order_payment']   = 'As agreed on the quote';
+$_['text_order_greeting']  = 'Thank you for your order. It was placed from the quote you accepted. Payment is as agreed on that quote.';
+
 // ── Quote-only / B2B catalog mode ────────────────────────────────────────────────────────
 // Shown when the storefront refuses a cart or checkout request because the store is running
 // as a quote-only B2B catalog. `error_quote_only` is returned as JSON `error.warning`, which

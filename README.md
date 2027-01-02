@@ -707,8 +707,9 @@ options as the size and color grid does (`<product option id>:<product option va
 - A product whose required option the quote does not name is still placed, and its line is in
   `options_missing`; TackQuote tells the seller to choose it.
 - When every choice is from a list or radio buttons, TackQuote can name the options on the order it
-  places for the accepted quote. With ticked boxes, a text or a file it cannot, and it does not place
-  that order. The quote line's name has all of them, so add the order in your store yourself.
+  places for the accepted quote. With ticked boxes, a text or a file it cannot. That order can then
+  be placed without those options. TackQuote tells you when a required option is missing, but not
+  for optional ones, so compare the order with the quote: the line's name there has all of them.
 - Status, email and customer account are as for `order.add` below.
 
 ### `POST index.php?route=extension/tack/api/order.add`

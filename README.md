@@ -48,6 +48,19 @@ exactly these names.
 > grid can now be read on gray page backgrounds. White, light and dark pages look as before.
 > After an update shoppers get the new scripts and styles at once, not the ones their browser kept.
 
+> **Upgrading: copy your settings first.** OpenCart does not install over an extension that is
+> already there ("Extension already installed!"). To upgrade:
+>
+> 1. Open the TackQuote module and note its settings, such as the button options and your API key.
+> 2. Extensions > Extensions > Modules: uninstall TackQuote. This deletes its settings.
+> 3. Extensions > Installer: uninstall and delete the old TackQuote package, upload the new
+>    `tack.ocmod.zip` and install it.
+> 4. Extensions > Extensions > Modules: install TackQuote, enter the settings again (or use
+>    Connect with TackQuote) and save.
+>
+> If Connect with TackQuote created your API key, step 2 also revokes that key, so connect again
+> in step 4. A key you created yourself stays valid. Quotes already in TackQuote are not affected.
+
 > **New in 1.7.0 (2027-01-01).** A size and color grid on products with options, off by default:
 > shoppers type a quantity for each option and add them all to the cart, or ask for one quote,
 > in one step. Visitors see your store's own prices unless you switch that off. It needs a

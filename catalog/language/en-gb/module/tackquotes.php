@@ -49,7 +49,12 @@ $_['error_list_full']      = 'Your quote list is full. Send this request first, 
 $_['error_throttled']      = 'Too many quote requests from this browser. Please wait a few minutes and try again.';
 $_['error_throttled_form'] = 'You have sent many quote requests in a short time. What you filled in is still here. Please wait a few minutes and send it again.';
 $_['error_not_configured'] = 'TackQuote is not configured on this store yet.';
-// Lane n10 G4: the one line a shopper sees for any failure except a field to fix.
+// What TackQuote refused, in the store's words. %s is the names of the fields, from above.
+$_['error_check']          = 'Please check these details. They may be missing, too long or not valid: %s.';
+$_['error_company_only']   = 'This store sells to businesses only. Please enter your company name.';
+$_['error_work_email']     = 'Please use your company email address. Personal and temporary email addresses are not accepted here.';
+$_['text_note_name']       = 'Note';
+// Lane n10 G4: the one line a shopper sees for any other failure.
 $_['error_unavailable']    = 'We could not send your quote request right now. Please try again later or contact the store.';
 $_['text_registration']    = 'Details the store asks for';
 

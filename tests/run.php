@@ -1001,7 +1001,7 @@ class RecordingApiClient extends \Opencart\System\Library\Extension\Tack\ApiClie
     /** Lane n10: the policy getRegistrationConfig() answers (null = an older TackQuote). */
     public static ?array $policy = null;
 
-    /** Lane n10: when set, createQuoteRequest() fails with this [status, code, message]. */
+    /** Lane n10: when set, createQuoteRequest() fails with this [status, code, message, fields]. */
     public static ?array $fail = null;
 
     /** What the ping lists (null = no answer). Never a request from a test. */
@@ -1016,7 +1016,7 @@ class RecordingApiClient extends \Opencart\System\Library\Extension\Tack\ApiClie
     {
         self::$calls[] = $payload;
         if (self::$fail !== null) {
-            $this->lastFailure = ['status' => self::$fail[0], 'code' => self::$fail[1]];
+            $this->lastFailure = ['status' => self::$fail[0], 'code' => self::$fail[1], 'fields' => self::$fail[3] ?? []];
 
             return self::$fail[2];
         }
@@ -1069,6 +1069,15 @@ function makeStorefront(array $post, ?object $cache = null): array
         'config_currency' => 'EUR',
     ]));
     $registry->set('language', new Language());
+    $registry->set('log', new class {
+        /** @var string[] */
+        public array $lines = [];
+
+        public function write(string $line): void
+        {
+            $this->lines[] = $line;
+        }
+    });
     $registry->set('url', new Url());
     $registry->set('session', new Session());
     $registry->set('currency', new Currency(['EUR' => 1.0, 'USD' => 1.0837]));

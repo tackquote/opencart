@@ -44,6 +44,17 @@ exactly these names.
 > invariant from `scripts/package-integrations.sh`; that script is not part of this
 > repository — `scripts/package.sh` builds the artifacts here.)
 
+> **New in 1.8.1.**
+>
+> - **A label belongs to its own form.** The quote form of the layout module and the quote list used
+>   the same field ids, so a tap on "Email" in one could go to the other. Every form now has its own,
+>   and the module works when a page has it twice. If your own styles or scripts use an id such as
+>   `#tackquote-open-btn`, use the class of the same name.
+> - **Errors a shopper can read.** When TackQuote refuses a request, the shopper reads your store's
+>   own sentence with the name of the field to check. What TackQuote wrote is in the error log.
+> - **A reused order number is told apart.** When the order of a quote was deleted and your database
+>   gave its number to another order within ten minutes, that order was taken for the quote's.
+
 > **New in 1.8.0 (2027-01-02).**
 >
 > - **Orders at the agreed prices.** An accepted quote that TackQuote turns into an order here has
@@ -515,8 +526,9 @@ to translate them. Until you do, the grid is in English.
   (cached five minutes). An older TackQuote answers 404 and the form keeps its built-in
   fields. TackQuote still validates every answer.
 - **Shopper errors.** A failed request shows one fixed line from the language file
-  (`error_unavailable`). TackQuote's own message is shown only for 400 and 422, where it
-  names the field to fix.
+  (`error_unavailable`), or for 400 and 422 the fields to check by the store's own names
+  (`error_check`). Only a sentence about the seller's own questions ("Industry is required.")
+  is shown as TackQuote wrote it. The original goes to the store's error log.
 - **Revoked key.** A `401` with `code: api_key_invalid` caches a flag that hides the
   storefront buttons. A successful Test connection clears it; a new key starts clean.
 - **Lifecycle.** Switching the module's Status sends `activated` or `deactivated`, and

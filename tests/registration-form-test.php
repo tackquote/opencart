@@ -8,8 +8,10 @@
  * makeStorefront(), RecordingApiClient, ScriptedApiClient).
  *
  * Mutations, each turns a check here red:
- *   R1 RegistrationForm::shopperError(): pass the server message for every status
- *      -> "a 401/403/5xx shows the fixed line".
+ *   R1 RegistrationForm::shopperError(): drop the status check, return $message at the end, or
+ *      drop `$fields ||` -> "raw server text is never shown".
+ *   R6 ApiClient::refusedFields(): return [] -> "which fields it refuses".
+ *   R7 catalog send(): drop the log line -> "the log has the original".
  *   R2 RegistrationForm::collect(): read every posted key, not only the policy's
  *      -> "a crafted post cannot add a field".
  *   R3 catalog send(): drop markKeyRevoked() -> "a 401 api_key_invalid hides the buttons".
@@ -83,12 +85,59 @@ check('registration form: a crafted post cannot add a field, and empty answers a
     assertSame([], $individual, 'an individual request sends no company detail and no empty answer');
 });
 
-check('shopper error: 400/422 pass the server message; a 401/403/5xx shows the fixed line', function () {
-    $fixed = 'We could not send your quote request right now.';
-    assertSame('Tax number is required.', RegistrationForm::shopperError(['status' => 422, 'code' => ''], 'Tax number is required.', $fixed), '422');
-    assertSame('Bad email.', RegistrationForm::shopperError(['status' => 400, 'code' => ''], 'Bad email.', $fixed), '400');
+check('shopper error: raw server text is never shown, and a question of the seller is', function () {
+    $say = [
+        'unavailable' => 'Later.', 'email' => 'Email?', 'check' => 'Check: %s.', 'company_only' => 'Company?', 'work_email' => 'Work email?',
+        'labels' => ['firstName' => 'First name', 'phone' => 'Phone', 'company' => 'Details', 'customFields' => 'Details'],
+    ];
+    $shown = static fn (int $status, string $text, array $fields = []): string => RegistrationForm::shopperError(['status' => $status, 'code' => '', 'fields' => $fields], $text, $say);
+    foreach ([400, 422] as $status) {
+        assertSame('Email?', $shown($status, 'buyerEmail must be an email', ['buyerEmail']), 'email');
+        assertSame('Check: First name, Phone.', $shown($status, 'x', ['phone', 'lineItems.0.name', 'firstName']), 'the fields by name');
+        assertSame('Check: Details.', $shown($status, 'x', ['company.city', 'customFields']), 'once');
+        assertSame('Later.', $shown($status, 'lineItems.0.name must be shorter than or equal to 500 characters', ['lineItems.0.name']), 'a line');
+        assertSame('Later.', $shown($status, 'The widget is required.', ['lineItems']), 'a named field is never a sentence');
+        foreach (['buyerEmail is required', 'Invalid tenant', 'Plan limit reached', '', str_repeat('Industry is required. ', 60)] as $raw) {
+            assertSame('Later.', $shown($status, $raw), $raw);
+        }
+        foreach (['Industry is required.', 'Industry is required. Terms must be accepted.', 'Size must be one of: 1, 2.5.', 'Phone must be 255 characters or fewer.'] as $own) {
+            assertSame($own, $shown($status, $own), $own);
+        }
+        assertSame('Company?', $shown($status, 'A company name is required to register, this store sells to businesses only.'), 'company');
+        assertSame('Work email?', $shown($status, 'Please register with your company email address. Personal and temporary email providers are not accepted for company accounts.'), 'work email');
+    }
     foreach ([0, 401, 403, 404, 429, 500, 503] as $status) {
-        assertSame($fixed, RegistrationForm::shopperError(['status' => $status, 'code' => ''], 'Plan limit reached for tenant', $fixed), "status $status");
+        assertSame('Later.', $shown($status, 'Industry is required.', ['buyerEmail']), "status $status");
+    }
+    assertSame('Later.', RegistrationForm::shopperError(null, 'Industry is required.', $say), 'no answer');
+});
+
+check('an answer tells which fields it refuses, an older TackQuote\'s too', function () {
+    $fields = static function (array $answer): array {
+        $client = scripted([400, (string) json_encode($answer)]);
+        $client->testConnection();
+
+        return $client->lastFailure['fields'];
+    };
+    $texts = ['buyerEmail must be an email', 'lineItems.0.name must be shorter than or equal to 500 characters'];
+    assertSame(['buyerEmail', 'lineItems.0.name'], $fields(['message' => $texts]), 'from the texts');
+    assertSame(['phone'], $fields(['message' => $texts, 'fields' => [['field' => 'phone', 'message' => 'x']]]), 'named');
+    assertSame([], $fields(['message' => 'Industry is required.']), 'a sentence');
+});
+
+check('catalog: the shopper reads the store\'s words and the log has the original', function () {
+    $raw = 'lineItems.0.name must be shorter than or equal to 500 characters';
+    foreach ([[['lineItems.0.name'], 'We could not send'], [['phone'], 'not valid: Phone.']] as [$fields, $expected]) {
+        RecordingApiClient::$fail = [400, '', $raw, $fields];
+        try {
+            [$controller, $response] = makeStorefront(['email' => 'buyer@example.com', 'items' => [['product_id' => 42, 'quantity' => 1]]]);
+            $controller->quoteList();
+        } finally {
+            RecordingApiClient::$fail = null;
+        }
+        $shown = json_decode($response->output, true)['error'] ?? '';
+        assertTrue(strpos($shown, $expected) !== false && strpos($shown, 'lineItems') === false, $shown);
+        assertTrue(strpos(implode($controller->log->lines), $raw) !== false, 'logged');
     }
 });
 
@@ -183,4 +232,15 @@ check('client: lifecycle is POSTed with {event, pluginVersion}; an older TackQuo
     assertTrue(!$older->notifyLifecycle('uninstalled', ['quotes']), 'capability missing');
     assertSame([], $older->paths, 'no call to a server without the route');
     assertTrue(!$older->notifyLifecycle('exploded', null), 'unknown event refused');
+});
+
+check('each time the module is on a page its form gets ids of its own', function () {
+    [$controller] = makeStorefront([], new RegTestCache());
+    $controller->config->set('module_tackquotes_status', 1);
+    $controller->request->get['product_id'] = 42;
+    $controller->index();
+    $controller->index();
+    $ids = array_map(static fn (array $call): string => $call['data']['tackquote_uid'] ?? '', $controller->load->viewCalls);
+    assertTrue(count($ids) === 2 && $ids[0] !== $ids[1] && $ids[0] !== '' && $ids[1] !== '', json_encode($ids));
+    assertTrue(strpos(implode(' ', $ids), 'tackquote-list') === false, 'not the quote list\'s');
 });

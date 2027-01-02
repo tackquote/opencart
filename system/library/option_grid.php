@@ -142,8 +142,9 @@ class OptionGrid
 
     /**
      * Send a quote request. A TackQuote that no longer takes the store ids (an older release put
-     * back within the hour support() is kept) answers 400 for the whole request: nothing was
-     * created, so it is sent once more without them, and they stay out until the next ping.
+     * back within the hour support() is kept) answers 400 for the whole request and names them:
+     * nothing was created, so it is sent once more without them, and they stay out until the next
+     * ping. A 400 about anything else is the shopper's to fix, and changes nothing here.
      *
      * @param array<string, mixed> $payload
      *
@@ -156,7 +157,8 @@ class OptionGrid
             static fn (array $line): array => array_diff_key($line, ['storeProductId' => 1, 'storeOption' => 1]),
             $payload['lineItems']
         );
-        if (!is_string($result) || ($client->lastFailure['status'] ?? 0) !== 400 || $known === $payload['lineItems']) {
+        if (!is_string($result) || ($client->lastFailure['status'] ?? 0) !== 400 || $known === $payload['lineItems']
+            || preg_match('/\bstore(?:ProductId|Option)\b/', $result) !== 1) {
             return $result;
         }
         $cache = $this->registry->get('cache');
@@ -175,9 +177,10 @@ class OptionGrid
         $cache = $this->registry->get('cache');
         $key = 'tackquotes.gridsupport.' . $this->account();
         $kept = is_object($cache) ? $cache->get($key) : null;
-        if (is_array($kept) && isset($kept['supported']) && (int) ($kept['until'] ?? 0) > time()) {
+        // `store_ids` is not in what 1.7.1 kept: ask again, not an hour after the update.
+        if (is_array($kept) && isset($kept['supported'], $kept['store_ids']) && (int) ($kept['until'] ?? 0) > time()) {
             return ['supported' => (bool) $kept['supported'], 'needs_key' => (bool) ($kept['needs_key'] ?? false),
-                'store_ids' => (bool) ($kept['store_ids'] ?? false)];
+                'store_ids' => (bool) $kept['store_ids']];
         }
         $capabilities = $this->client->capabilities();
         $supported = is_array($capabilities)
